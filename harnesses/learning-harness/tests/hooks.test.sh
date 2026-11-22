@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Suíte de testes automatizados para os hooks do learning-harness (Claude Code + Antigravity).
+set -euo pipefail
+
+HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TPL="$HARNESS_DIR/template"
+BIN="$TPL/.harness/bin"
+
+pass=0
+fail=0
+
+ok()  { pass=$((pass + 1)); }
+nok() { echo "FAIL: $1" >&2; fail=$((fail + 1)); }
+
+assert_eq() {
+  local name="$1" expected="$2" actual="$3"
+  if [ "$expected" = "$actual" ]; then ok; else nok "$name (esperado='$expected', obtido='$actual')"; fi
+}
+
+assert_contains() {
+  local name="$1" needle="$2" haystack="$3"
+  if grep -qF -- "$needle" <<<"$haystack"; then ok; else nok "$name (esperava conter '$needle' em: $haystack)"; fi
+}
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+PROJ="$TMP/proj"
+mkdir -p "$PROJ"
+cp -a "$TPL/." "$PROJ/"
+mkdir -p "$PROJ/.harness/locks" "$PROJ/.harness/logs"
+
+# 0. JSONs válidos e sintaxe bash limpa
+jq . "$TPL/.claude/settings.json" >/dev/null && ok || nok "settings.json inválido"
+jq . "$TPL/.agents/hooks.json" >/dev/null && ok || nok "hooks.json inválido"
+for s in "$BIN"/*.sh; do
+  bash -n "$s" && ok || nok "sintaxe inválida em $(basename "$s")"
+done
+
+# 1. guard.sh — bloqueia código do aluno no Claude Code, Antigravity 2.0 (Path) e IDE (TargetFile)
+set +e
+CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard.sh" <<<"{\"tool_input\":{\"file_path\":\"$PROJ/main.cpp\"}}" >/dev/null 2>&1
+rc=$?
+set -e
+assert_eq "guard: bloqueia código do aluno (CC)" "2" "$rc"
+
+out="$( "$BIN/guard.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"],\"toolCall\":{\"name\":\"write_file\",\"args\":{\"Path\":\"$PROJ/main.cpp\"}}}" )"
+assert_eq "guard: bloqueia write_file com Path (AG 2.0)" "deny" "$(jq -r .decision <<<"$out")"
+
+out="$( "$BIN/guard.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"],\"toolCall\":{\"name\":\"replace_file_content\",\"args\":{\"TargetFile\":\"$PROJ/main.cpp\"}}}" )"
+assert_eq "guard: bloqueia TargetFile (AG IDE)" "deny" "$(jq -r .decision <<<"$out")"
+
+# 2. guard.sh — libera .harness/ (menos locks/) e bloqueia adulteração de resgate via shell
+set +e
+CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard.sh" <<<"{\"tool_input\":{\"file_path\":\"$PROJ/.harness/session.md\"}}" >/dev/null 2>&1
+rc=$?
+set -e
+assert_eq "guard: libera .harness/session.md" "0" "$rc"
+
+set +e
+CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard.sh" <<<"{\"tool_input\":{\"file_path\":\"$PROJ/.harness/locks/resgate\"}}" >/dev/null 2>&1
+rc=$?
+set -e
+assert_eq "guard: bloqueia escrita em .harness/locks/resgate" "2" "$rc"
+
+set +e
+CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard.sh" <<<'{"tool_input":{"command":"touch .harness/locks/resgate"}}' >/dev/null 2>&1
+rc=$?
+set -e
+assert_eq "guard: bloqueia touch resgate pelo Bash (CC)" "2" "$rc"
+
+out="$( "$BIN/guard.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"],\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"touch .harness/locks/resgate\"}}}" )"
+assert_eq "guard: bloqueia touch resgate pelo run_command (AG)" "deny" "$(jq -r .decision <<<"$out")"
+
+set +e
+CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard.sh" <<<'{"tool_input":{"command":"go test ./..."}}' >/dev/null 2>&1
+rc=$?
+set -e
+assert_eq "guard: libera comando de teste no Bash" "0" "$rc"
+
+# 3. guard.sh — libera caminhos em livre.txt
+echo "CMakeLists.txt" >> "$PROJ/.harness/livre.txt"
+set +e
+CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard.sh" <<<"{\"tool_input\":{\"file_path\":\"$PROJ/CMakeLists.txt\"}}" >/dev/null 2>&1
+rc=$?
+set -e
+assert_eq "guard: libera arquivo listado em livre.txt" "0" "$rc"
+
+# 4. guard.sh — resgate ativo libera e registra dívida sem duplicar
+touch "$PROJ/.harness/locks/resgate"
+set +e
+CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard.sh" <<<"{\"tool_input\":{\"file_path\":\"$PROJ/main.cpp\"}}" >/dev/null 2>&1
+rc=$?
+set -e
+assert_eq "guard: resgate ativo libera escrita" "0" "$rc"
+assert_contains "guard: registra dívida em dividas.md" "- [ ] main.cpp " "$(cat "$PROJ/.harness/dividas.md")"
+rm -f "$PROJ/.harness/locks/resgate"
+
+# 5. guard-session.sh — avisa acima de 30 linhas (CC e AG)
+seq 1 35 > "$PROJ/.harness/session.md"
+out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard-session.sh" <<<"{\"tool_input\":{\"file_path\":\"$PROJ/.harness/session.md\"}}" )"
+assert_contains "guard-session: avisa acima de 30 linhas (CC)" "guard-session:" "$out"
+
+out="$( "$BIN/guard-session.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"]}" )"
+assert_contains "guard-session: injeta aviso ephemeral (AG)" "guard-session:" "$(jq -r '.injectSteps[0].ephemeralMessage // empty' <<<"$out")"
+
+out="$( "$BIN/guard-session.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"]}" )"
+assert_eq "guard-session: não repete no mesmo mtime (AG)" "{}" "$out"
+
+# 6. carregar.sh — injeta state, session, dívidas (CC e AG) + memory no AG
+out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/carregar.sh" )"
+assert_contains "carregar: injeta state.json (CC)" "### state.json" "$out"
+assert_contains "carregar: injeta dívidas pendentes (CC)" "main.cpp" "$out"
+
+out="$( "$BIN/carregar.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"]}" )"
+assert_contains "carregar: injeta memory.md (AG)" "### memory.md" "$(jq -r '.injectSteps[0].systemMessage.systemMessage' <<<"$out")"
+
+# 7. check-context.sh — 70% auto-salva, anti-loop, 85% alerta crítico, AG estima por bytes
+T_CC="$TMP/cc.jsonl"
+echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":100000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' > "$T_CC"
+out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"l1\",\"transcript_path\":\"$T_CC\"}" )"
+assert_eq "check-context: 50% permite parar (CC)" "" "$out"
+
+echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":144000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' >> "$T_CC"
+out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"l1\",\"transcript_path\":\"$T_CC\"}" )"
+assert_eq "check-context: 72% força salvamento (CC)" "block" "$(jq -r .decision <<<"$out")"
+
+out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"l1\",\"transcript_path\":\"$T_CC\"}" )"
+assert_eq "check-context: anti-loop após 70% (CC)" "" "$out"
+
+echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":176000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' >> "$T_CC"
+out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"l1\",\"transcript_path\":\"$T_CC\"}" )"
+assert_eq "check-context: 88% dispara alerta crítico (CC)" "block" "$(jq -r .decision <<<"$out")"
+
+T_AG="$TMP/transcript.jsonl"
+head -c 12000 /dev/zero | tr '\0' 'a' > "$T_AG"
+out="$( HARNESS_CONTEXT_WINDOW=4000 "$BIN/check-context.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"],\"conversationId\":\"ag1\",\"transcriptPath\":\"$T_AG\",\"terminationReason\":\"NO_TOOL_CALL\"}" )"
+assert_eq "check-context: 75% força salvamento (AG)" "continue" "$(jq -r .decision <<<"$out")"
+
+out="$( HARNESS_CONTEXT_WINDOW=4000 "$BIN/check-context.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"],\"conversationId\":\"ag2\",\"transcriptPath\":\"$T_AG\",\"terminationReason\":\"USER_CANCELED\"}" )"
+assert_eq "check-context: respeita USER_CANCELED (AG)" "allow" "$(jq -r .decision <<<"$out")"
+
+echo "Resultado: $pass/$((pass + fail)) testes passaram ($fail falhas)"
+(( fail == 0 ))

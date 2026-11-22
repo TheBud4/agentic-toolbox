@@ -1,3 +1,7 @@
 state.json
 session.md
-locks/resgate
+logs/*
+!logs/.gitkeep
+locks/*
+!locks/.gitkeep
+legado/

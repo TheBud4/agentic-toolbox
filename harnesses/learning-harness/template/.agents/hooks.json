@@ -2,16 +2,32 @@
   "learning-harness-bloqueio": {
     "PreToolUse": [
       {
-        "matcher": "write_to_file|replace_file_content|multi_replace_file_content",
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
         "hooks": [
-          { "type": "command", "command": "./.harness/bin/guard.sh --antigravity", "timeout": 10 }
+          { "type": "command", "command": "../.harness/bin/guard.sh --antigravity", "timeout": 10 }
+        ]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [
+          { "type": "command", "command": "../.harness/bin/guard.sh --antigravity", "timeout": 10 }
         ]
       }
     ]
   },
+  "learning-harness-sessao": {
+    "PostInvocation": [
+      { "type": "command", "command": "../.harness/bin/guard-session.sh --antigravity", "timeout": 10 }
+    ]
+  },
   "learning-harness-recarga": {
     "SessionStart": [
-      { "type": "command", "command": "./.harness/bin/carregar.sh --antigravity", "timeout": 10 }
+      { "type": "command", "command": "../.harness/bin/carregar.sh --antigravity", "timeout": 10 }
+    ]
+  },
+  "learning-harness-contexto": {
+    "Stop": [
+      { "type": "command", "command": "../.harness/bin/check-context.sh --antigravity", "timeout": 10 }
     ]
   }
 }
