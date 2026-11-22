@@ -47,7 +47,7 @@ test('warns from 70%', async () => {
   const m = { limits: [{ kind: 'five_hour', percentUsed: 69 }], contextPercent: 72, contextTokens: 1, contextWindow: 2 }
   const ws = warningsOf(m, NOW)
   expect(ws.map(w => w.id)).toEqual(['context'])
-  expect(ws[0]?.text).toBe('contexto 72%: passou do pico, considere /compact')
+  expect(ws[0]?.text).toBe('contexto 72%: passou do pico, considere salvar + /clear')
   expect(warningsOf({ ...m, limits: [{ kind: 'five_hour', percentUsed: 74 }] }, NOW)[1]?.text).toBe('5h 74%')
   const resetsAt = new Date(NOW + 4 * HOUR).toISOString()
   expect(warningsOf({ ...m, limits: [{ kind: 'seven_day', percentUsed: 71, resetsAt }] }, NOW)[1]?.text).toBe(
@@ -125,5 +125,5 @@ test('one-line band: meters left, git and model right; warnings only as toasts',
     expect(await ui.find({ type: 'Text', text: /\$/ }), `${surface}: /\\$/`).toBeUndefined()
     await ui.unmount()
   }
-  expect(toasts).toContain('⚠ contexto 75%: passou do pico, considere /compact')
+  expect(toasts).toContain('⚠ contexto 75%: passou do pico, considere salvar + /clear')
 })

@@ -93,7 +93,7 @@ export const warningsOf = (m: Meter | null, at: number): Warning[] => {
   if (m.contextPercent !== null && m.contextPercent >= WARN_AT) {
     out.push({
       id: 'context',
-      text: `contexto ${m.contextPercent}%: passou do pico, considere /compact`,
+      text: `contexto ${m.contextPercent}%: passou do pico, considere salvar + /clear`,
     })
   }
   for (const l of m.limits) {
