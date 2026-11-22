@@ -20,6 +20,7 @@ Novas categorias (`skills/`, `agents/`, `prompts/`, etc.) entram na raiz conform
 | Item | Descrição | Ferramentas |
 | :--- | :--- | :--- |
 | [learning-harness](harnesses/learning-harness/) | Harness de aprendizagem com IA para praticar programação, com ergonomia para TDAH. | Claude Code, Antigravity |
+| [developing-harness](harnesses/developing-harness/) | Harness de desenvolvimento com IA: escrita 80% ASD-STE100, pipeline em 6 fases, Teste Travado, guardrails por hook e `/clear` aos 70%. | Claude Code, Antigravity |
 
 ### Plugins
 

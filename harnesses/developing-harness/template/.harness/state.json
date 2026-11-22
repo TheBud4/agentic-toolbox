@@ -1,0 +1,16 @@
+{
+  "modo": "completo",
+  "fase": "onboarding",
+  "slice": "",
+  "tarefa": "",
+  "titulo": "Configurar projeto com /start",
+  "branch": "",
+  "status": "em_andamento",
+  "verificacao": {
+    "tipo": "test",
+    "cmd": "",
+    "criterio": ""
+  },
+  "tentativas_falhas": 0,
+  "proximo": "Rodar /start"
+}

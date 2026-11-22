@@ -1,0 +1,6 @@
+state.json
+logs/*
+!logs/.gitkeep
+locks/*
+!locks/.gitkeep
+legado/

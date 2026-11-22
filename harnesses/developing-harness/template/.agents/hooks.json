@@ -1,0 +1,39 @@
+{
+  "developing-harness-guard-edit": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          { "type": "command", "command": "../.harness/bin/guard.sh --antigravity", "timeout": 10 },
+          { "type": "command", "command": "../.harness/bin/guard-vocab.sh --antigravity", "timeout": 10 }
+        ]
+      }
+    ]
+  },
+  "developing-harness-guard-shell": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          { "type": "command", "command": "../.harness/bin/guard.sh --antigravity", "timeout": 10 },
+          { "type": "command", "command": "../.harness/bin/guard-add.sh --antigravity", "timeout": 10 }
+        ]
+      }
+    ]
+  },
+  "developing-harness-handoff": {
+    "PostInvocation": [
+      { "type": "command", "command": "../.harness/bin/guard-handoff.sh --antigravity", "timeout": 10 }
+    ]
+  },
+  "developing-harness-recarga": {
+    "SessionStart": [
+      { "type": "command", "command": "../.harness/bin/carregar.sh --antigravity", "timeout": 10 }
+    ]
+  },
+  "developing-harness-contexto": {
+    "Stop": [
+      { "type": "command", "command": "../.harness/bin/check-context.sh --antigravity", "timeout": 10 }
+    ]
+  }
+}
