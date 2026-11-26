@@ -186,7 +186,30 @@ describe('decide: eco, boost e limites', () => {
   })
 })
 
+describe('verbos genéricos', () => {
+  test('só contam em posição de comando', () => {
+    const route = (prompt: string) =>
+      decide({ ...BASE, subagentType: 'general-purpose', model: 'haiku', prompt }, null, DEFAULT_CONFIG)
+    expect(route('Leia os logs e relate qualquer update de versão')).toMatchObject({ tier: 'leve' })
+    expect(route('Procure onde o token é criado e me diga')).toMatchObject({ tier: 'leve' })
+    expect(route('1. Add tests for the parser')).toMatchObject({ tier: 'medio', isLimited: true })
+    expect(route('Leia o módulo. Adicione um teste para o parser')).toMatchObject({ tier: 'medio' })
+    expect(route('- fix the failing build')).toMatchObject({ tier: 'medio' })
+  })
+  test('verbos específicos contam em qualquer posição', () => {
+    const route = (prompt: string) =>
+      decide({ ...BASE, subagentType: 'general-purpose', model: 'haiku', prompt }, null, DEFAULT_CONFIG)
+    expect(route('Você precisa implementar o cache do parser')).toMatchObject({ tier: 'medio' })
+  })
+})
+
 describe('needsClassifier', () => {
+  test('pula o Haiku quando a palavra pesada já garante pesado', () => {
+    expect(needsClassifier({ ...BASE, subagentType: 'general-purpose', prompt: 'achar o deadlock do worker' }, DEFAULT_CONFIG)).toBe(false)
+    // Em agente somente leitura a palavra pesada só garante medio: o classificador ainda decide.
+    expect(needsClassifier({ ...BASE, subagentType: 'Explore', prompt: 'achar o deadlock do worker' }, DEFAULT_CONFIG)).toBe(true)
+  })
+
   test('só sem model, sem tag, sem force, não fork e ligado', () => {
     expect(needsClassifier(BASE, DEFAULT_CONFIG)).toBe(true)
     expect(needsClassifier({ ...BASE, model: 'haiku' }, DEFAULT_CONFIG)).toBe(false)

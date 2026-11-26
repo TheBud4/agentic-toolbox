@@ -95,15 +95,20 @@ Entrada: o evento `tool.call` da ferramenta `Agent` (`e.subagent_type`,
       (pedido explícito de esforço máximo). Qualquer outro modelo (ex.: `fable`) → **fora da
       tabela**: a chamada passa como o modelo principal pediu, sem 2 e 3, contada como
       "fora da tabela";
-   4. classificador Haiku (só quando `e.model` está ausente).
+   4. classificador Haiku (só quando `e.model` está ausente, e pulado quando uma
+      palavra pesada num agente que não é somente leitura já garante `pesado`, o máximo
+      que ele devolve: a chamada só atrasaria).
 2. **eco/boost** (só fontes 3 e 4): `eco` desce um nível (piso `leve`);
    `boost` sobe um nível (teto `pesado`; nunca alcança `maximo`). `eco` sobre
    `maximo` dá `pesado`.
 3. **Limites fixos** (só fontes 3 e 4, depois de eco/boost):
    - **edita arquivos ⇒ mínimo `medio`**. Não edita se `subagent_type` está na
      lista de agentes somente leitura; caso contrário, edita se o prompt ou a
-     descrição contém um verbo de escrita (match por palavra, sem
-     maiúsculas/acentos). Tipo desconhecido segue a regra dos verbos.
+     descrição contém um verbo de escrita (`writeVerbs`, match por palavra em
+     qualquer posição, sem maiúsculas/acentos) ou um verbo genérico (`genericVerbs`:
+     add, update, fix, cria, adiciona...) em posição de comando: início de linha,
+     depois de `. ; : ! ?` ou de um item de lista. "Relate qualquer update" não
+     conta; "1. Add tests" conta. Tipo desconhecido segue a regra dos verbos.
    - **palavra pesada ⇒ mínimo `pesado`** (match por palavra/expressão no prompt
      e na descrição). Para agentes somente leitura o mínimo é `medio`: eles só
      leem, e o texto de uma busca menciona "migration" ou "debug" sem que a
@@ -112,7 +117,7 @@ Entrada: o evento `tool.call` da ferramenta `Agent` (`e.subagent_type`,
 4. **Aplicar** — `next({ ...e, model, effort })` com os valores da config para o
    nível final.
 5. **Retorno** — toast `→ <model>/<effort> · "<description>" · <motivo>`
-   (motivo: `tag`, `force`, `sonnet`, `classificador`, `limite: edita arquivos`,
+   (motivo: `tag`, `force`, `principal`, `classificador`, `limite: edita arquivos`,
    `limite: "<palavra>"`, `eco`, `boost`); status
    `rota: <modo se houver> · última <model>/<effort>`; stats.
 
@@ -168,9 +173,12 @@ tiers:
 heavyKeywords: debug, depurar, arquitetura, architecture, race, race condition,
   concorrência, concurrency, segurança, security, vulnerabilidade,
   vulnerability, deadlock, migração, migration
-writeVerbs: implementar, implemente, editar, edite, corrigir, corrija,
-  refatorar, refatore, criar, crie, escrever, escreva, implement, edit, fix,
-  refactor, write, create
+writeVerbs: implementar, implemente, implementa, editar, edite, edita, corrigir,
+  corrija, corrige, refatorar, refatore, refatora, alterar, altere, altera,
+  remover, remova, renomear, renomeie, implement, edit, refactor, modify, delete,
+  rename
+genericVerbs (só em posição de comando): criar, crie, cria, escrever, escreva,
+  escreve, adicionar, adicione, adiciona, fix, write, create, update, add, remove
 readOnlyAgents: Explore, Plan, auditor, claude-code-guide,
   feature-dev:code-explorer, feature-dev:code-reviewer,
   feature-dev:code-architect, hookify:conversation-analyzer
@@ -206,6 +214,7 @@ sessões futuras sem o usuário perceber.
 | `/route set <nível> <model>/<effort>`     | altera um nível (validado)                                  |
 | `/route keywords add\|rm <palavra>`       | edita `heavyKeywords`                                       |
 | `/route verbs add\|rm <verbo>`            | edita `writeVerbs`                                          |
+| `/route generic add\|rm <verbo>`          | edita `genericVerbs`                                        |
 | `/route readonly add\|rm <agente>`        | edita `readOnlyAgents`                                      |
 | `/route classifier on\|off`               | liga/desliga o classificador (desligado: reserva direto)    |
 | `/route force <nível>`                    | modo forçado na sessão                                      |

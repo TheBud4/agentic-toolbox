@@ -56,6 +56,7 @@ describe('listas', () => {
 
   test('verbs e readonly', () => {
     expect(runRouteCommand('verbs add consertar', ctx()).config?.writeVerbs).toContain('consertar')
+    expect(runRouteCommand('generic add montar', ctx()).config?.genericVerbs).toContain('montar')
     expect(runRouteCommand('readonly add my-reviewer', ctx()).config?.readOnlyAgents).toContain('my-reviewer')
   })
 

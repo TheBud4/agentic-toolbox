@@ -19,7 +19,7 @@ export const USAGE = [
   'Uso: /route [subcomando]',
   '  show                               config, modo e resumo (padrão)',
   '  set <nível> <modelo>/<effort>      altera um nível',
-  '  keywords|verbs|readonly add|rm <termo>   edita as listas',
+  '  keywords|verbs|generic|readonly add|rm <termo>   edita as listas',
   '  classifier on|off                  liga/desliga o classificador',
   '  force <nível> | eco | boost        modo desta sessão',
   '  reset                              volta ao modo normal',
@@ -27,7 +27,7 @@ export const USAGE = [
   '  defaults                           restaura a config padrão',
 ].join('\n')
 
-const LISTS = { keywords: 'heavyKeywords', verbs: 'writeVerbs', readonly: 'readOnlyAgents' } as const
+const LISTS = { keywords: 'heavyKeywords', verbs: 'writeVerbs', generic: 'genericVerbs', readonly: 'readOnlyAgents' } as const
 
 function delegations(stats: RouteStats): number {
   return TIERS.reduce((sum, tier) => sum + stats.porNivel[tier], 0) + stats.fork + stats.foraDaTabela
@@ -42,6 +42,7 @@ function showText({ config, mode, session }: RouteCommandContext): string {
     `Classificador: ${c.enabled ? 'ligado' : 'desligado'} (timeout ${c.timeoutMs} ms, reserva ${c.fallback})`,
     `Palavras pesadas: ${config.heavyKeywords.join(', ')}`,
     `Verbos de escrita: ${config.writeVerbs.join(', ')}`,
+    `Verbos genéricos (só em posição de comando): ${config.genericVerbs.join(', ')}`,
     `Agentes somente leitura: ${config.readOnlyAgents.join(', ')}`,
     `Delegações nesta sessão: ${delegations(session)}`,
   ].join('\n')
@@ -70,6 +71,7 @@ export function runRouteCommand(args: string, ctx: RouteCommandContext): RouteCo
 
     case 'keywords':
     case 'verbs':
+    case 'generic':
     case 'readonly': {
       const key = LISTS[name]
       const op = normalize(rest[0] ?? '')

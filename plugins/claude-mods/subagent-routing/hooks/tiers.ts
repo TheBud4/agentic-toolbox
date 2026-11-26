@@ -5,7 +5,10 @@ export type ClassTier = Exclude<RouteTier, 'maximo'>
 export type RouteConfig = {
   tiers: Record<RouteTier, RouteTarget>
   heavyKeywords: string[]
+  /** Contam em qualquer posição do texto. */
   writeVerbs: string[]
+  /** Genéricos ("add", "update"): só contam em posição de comando (início de linha, depois de pontuação ou de item de lista). */
+  genericVerbs: string[]
   readOnlyAgents: string[]
   classifier: { enabled: boolean; timeoutMs: number; fallback: ClassTier }
 }
@@ -30,10 +33,12 @@ export const DEFAULT_CONFIG: RouteConfig = {
   writeVerbs: [
     'implementar', 'implemente', 'implementa', 'editar', 'edite', 'edita',
     'corrigir', 'corrija', 'corrige', 'refatorar', 'refatore', 'refatora',
-    'criar', 'crie', 'cria', 'escrever', 'escreva', 'escreve', 'alterar',
-    'altere', 'altera', 'adicionar', 'adicione', 'adiciona', 'remover',
-    'remova', 'renomear', 'renomeie', 'implement', 'edit', 'fix', 'refactor',
-    'write', 'create', 'modify', 'update', 'add', 'delete', 'rename', 'remove',
+    'alterar', 'altere', 'altera', 'remover', 'remova', 'renomear', 'renomeie',
+    'implement', 'edit', 'refactor', 'modify', 'delete', 'rename',
+  ],
+  genericVerbs: [
+    'criar', 'crie', 'cria', 'escrever', 'escreva', 'escreve', 'adicionar',
+    'adicione', 'adiciona', 'fix', 'write', 'create', 'update', 'add', 'remove',
   ],
   readOnlyAgents: [
     'Explore', 'Plan', 'auditor', 'claude-code-guide',
@@ -59,6 +64,15 @@ export function containsTerm(text: string, term: string): boolean {
   const wanted = normalize(term).trim()
   if (wanted === '') return false
   return new RegExp(`(^|[^a-z0-9_])${escapeRegExp(wanted)}([^a-z0-9_]|$)`).test(normalize(text))
+}
+
+/** `term` aparece em posição de comando: início do texto ou de linha, depois de . ; : ! ? ou de um item de lista (-, *, 1., 2)). */
+export function startsClause(text: string, term: string): boolean {
+  const wanted = normalize(term).trim()
+  if (wanted === '') return false
+  return new RegExp(`(^|[\\n.;:!?])[ \\t]*(?:(?:[-*•]|\\d+[.)])[ \\t]+)?${escapeRegExp(wanted)}([^a-z0-9_]|$)`).test(
+    normalize(text),
+  )
 }
 
 export function parseTier(word: string): RouteTier | null {
@@ -113,7 +127,7 @@ export function mergeConfig(raw: unknown): { config: RouteConfig; isRepaired: bo
     isRepaired = true
   }
 
-  for (const key of ['heavyKeywords', 'writeVerbs', 'readOnlyAgents'] as const) {
+  for (const key of ['heavyKeywords', 'writeVerbs', 'genericVerbs', 'readOnlyAgents'] as const) {
     const value = saved[key]
     if (value === undefined) continue
     if (isStringList(value)) config[key] = [...value]
@@ -202,7 +216,10 @@ export function isReadOnlyAgent(subagentType: string | undefined, config: RouteC
 
 export function editsFiles(subagentType: string | undefined, text: string, config: RouteConfig): boolean {
   if (isReadOnlyAgent(subagentType, config)) return false
-  return config.writeVerbs.some(verb => containsTerm(text, verb))
+  return (
+    config.writeVerbs.some(verb => containsTerm(text, verb)) ||
+    config.genericVerbs.some(verb => startsClause(text, verb))
+  )
 }
 
 export function findHeavyKeyword(text: string, config: RouteConfig): string | null {
@@ -215,7 +232,13 @@ export function needsClassifier(input: DecideInput, config: RouteConfig): boolea
     input.subagentType !== 'fork' &&
     input.turnTag === null &&
     !isForced(input.mode) &&
-    tierFromChoice(input.model, input.effort, config) === null
+    tierFromChoice(input.model, input.effort, config) === null &&
+    // Palavra pesada em agente que não é somente leitura já garante pesado, o máximo que o
+    // classificador devolve (eco/boost não mudam isso): perguntar ao Haiku só atrasaria.
+    !(
+      !isReadOnlyAgent(input.subagentType, config) &&
+      findHeavyKeyword(`${input.description}\n${input.prompt}`, config) !== null
+    )
   )
 }
 

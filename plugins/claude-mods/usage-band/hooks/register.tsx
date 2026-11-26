@@ -13,8 +13,12 @@ const WINDOW_MS: Record<string, number> = { five_hour: 5 * HOUR, seven_day: 7 * 
 const LABEL: Record<string, string> = { five_hour: '5h', seven_day: 'sem', spend_limit: 'gasto' }
 const WINDOW_NAME: Record<string, string> = { five_hour: '5h', seven_day: 'semana', spend_limit: 'gasto' }
 
-/** A partir daqui o contexto passou do pico de inteligência e as janelas pedem atenção. */
-export const WARN_AT = 70
+/** Contexto: a partir de 40% passou do pico de inteligência (salvar + /clear); 55% é crítico. */
+export const CTX_WARN_AT = 40
+export const CTX_CRITICAL_AT = 55
+/** Janelas de uso (5h, semana): a partir de 70% pedem atenção; 85% é crítico. */
+export const LIMIT_WARN_AT = 70
+export const LIMIT_CRITICAL_AT = 85
 
 export const fmtDuration = (ms: number): string => {
   const s = Math.max(0, Math.round(ms / 1000))
@@ -74,7 +78,10 @@ export const parseGitStatus = (out: string): Git | null => {
   return { branch, ahead, behind, staged, modified, untracked }
 }
 
-const levelColor = (pct: number): string => (pct >= 85 ? 'red' : pct >= WARN_AT ? 'yellow' : 'green')
+const levelColor = (pct: number, warnAt: number, criticalAt: number): string =>
+  pct >= criticalAt ? 'red' : pct >= warnAt ? 'yellow' : 'green'
+const ctxColor = (pct: number): string => levelColor(pct, CTX_WARN_AT, CTX_CRITICAL_AT)
+const limitColor = (pct: number): string => levelColor(pct, LIMIT_WARN_AT, LIMIT_CRITICAL_AT)
 
 const toMeter = (u: SessionUsage | SessionMeasureInput): Meter => ({
   limits: u.rateLimits.map(l => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt })),
@@ -99,18 +106,18 @@ export const forecastOf = (limit: Limit, at: number): number | null => {
 
 export type Warning = { id: string; text: string }
 
-/** Os avisos de 70%: o contexto passou do pico, ou uma janela de uso está alta. */
+/** Os avisos: o contexto passou de 40% (pico), ou uma janela de uso passou de 70%. */
 export const warningsOf = (m: Meter | null, at: number): Warning[] => {
   if (!m) return []
   const out: Warning[] = []
-  if (m.contextPercent !== null && m.contextPercent >= WARN_AT) {
+  if (m.contextPercent !== null && m.contextPercent >= CTX_WARN_AT) {
     out.push({
       id: 'context',
       text: `contexto ${m.contextPercent}%: passou do pico, considere salvar + /clear`,
     })
   }
   for (const l of m.limits) {
-    if (l.percentUsed < WARN_AT) continue
+    if (l.percentUsed < LIMIT_WARN_AT) continue
     const forecast = forecastOf(l, at)
     const tail =
       forecast !== null
@@ -234,7 +241,7 @@ export const register: Register = on => {
       )
     }
 
-    // Os avisos de 70% não entram na faixa: vão como toast (session.measure) e a cor do medidor já sinaliza.
+    // Os avisos não entram na faixa: vão como toast (session.measure) e a cor do medidor já sinaliza.
     const gitSeg = g && (
       <Box key="git" columnGap={1}>
         <Text color="magenta">⎇ {g.branch}</Text>
@@ -258,8 +265,8 @@ export const register: Register = on => {
     const ctxSeg = m && m.contextPercent !== null && (
       <Box key="ctx" columnGap={1}>
         <Text dimColor>ctx</Text>
-        {meterBar(m.contextPercent, levelColor(m.contextPercent))}
-        <Text color={levelColor(m.contextPercent)} bold>
+        {meterBar(m.contextPercent, ctxColor(m.contextPercent))}
+        <Text color={ctxColor(m.contextPercent)} bold>
           {m.contextPercent}%
         </Text>
       </Box>
@@ -267,7 +274,7 @@ export const register: Register = on => {
 
     const limitSegs = limits.map(l => {
       const left = Math.max(0, 100 - l.percentUsed)
-      const color = levelColor(l.percentUsed)
+      const color = limitColor(l.percentUsed)
       const forecast = forecastOf(l, t)
       return (
         <Box key={l.kind} columnGap={1}>

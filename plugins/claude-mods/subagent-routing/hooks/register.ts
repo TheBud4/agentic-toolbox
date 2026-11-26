@@ -81,7 +81,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'route',
       description: 'Roteamento de subagentes: níveis, modos e estatísticas',
-      argumentHint: '[show|set|keywords|verbs|readonly|classifier|force|eco|boost|reset|stats|defaults]',
+      argumentHint: '[show|set|keywords|verbs|generic|readonly|classifier|force|eco|boost|reset|stats|defaults]',
       immediate: true,
     })
     return next(e)

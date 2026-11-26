@@ -52,7 +52,9 @@ test('forecast says when a window runs out before it resets', async () => {
   expect(forecastOf({ kind: 'spend_limit', percentUsed: 80, resetsAt }, NOW)).toBe(null)
 })
 
-test('warns from 70%', async () => {
+test('warns from 40% of context and 70% of a usage window', async () => {
+  expect(warningsOf({ limits: [], contextPercent: 39, contextTokens: 1, contextWindow: 2 }, NOW)).toEqual([])
+  expect(warningsOf({ limits: [], contextPercent: 40, contextTokens: 1, contextWindow: 2 }, NOW).map(w => w.id)).toEqual(['context'])
   const m = { limits: [{ kind: 'five_hour', percentUsed: 69 }], contextPercent: 72, contextTokens: 1, contextWindow: 2 }
   const ws = warningsOf(m, NOW)
   expect(ws.map(w => w.id)).toEqual(['context'])

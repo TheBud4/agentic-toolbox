@@ -1,9 +1,21 @@
 {
   "name": "claude-mods",
-  "owner": { "name": "TheBud4" },
+  "owner": {
+    "name": "TheBud4"
+  },
+  "description": "Mods (function hooks) do Claude Code: roteamento de subagentes, faixa de uso e sons.",
   "plugins": [
-    { "name": "subagent-routing", "source": "./subagent-routing" },
-    { "name": "usage-band", "source": "./usage-band" },
-    { "name": "cassino", "source": "./cassino" }
+    {
+      "name": "subagent-routing",
+      "source": "./subagent-routing"
+    },
+    {
+      "name": "usage-band",
+      "source": "./usage-band"
+    },
+    {
+      "name": "cassino",
+      "source": "./cassino"
+    }
   ]
 }

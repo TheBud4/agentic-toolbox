@@ -13,7 +13,8 @@ dificuldade da tarefa, e orienta a sessão principal a delegar de forma moderada
 Ordem de decisão: tag no prompt (`#leve`, `#medio`, `#pesado`, `#max`), depois
 `/route force`, depois a escolha do modelo principal, depois o classificador Haiku.
 Fora a tag e o force, valem `/route eco|boost` e os limites fixos: tarefa que
-edita arquivos fica no mínimo em `medio`; palavra pesada (deadlock, segurança,
+edita arquivos (verbo de escrita; `add`, `update`, `fix` e outros genéricos só em
+posição de comando, como "1. Add tests") fica no mínimo em `medio`; palavra pesada (deadlock, segurança,
 arquitetura...) fica no mínimo em `pesado` (em agentes somente leitura, como
 `Explore`, no mínimo em `medio`). Uma tag vale só até o fim do turno. Forks não
 são roteados.
@@ -28,7 +29,7 @@ claude plugin install subagent-routing@claude-mods
 ## Comandos
 
 `/route` mostra tudo; `/route help` lista os subcomandos (`set`, `keywords`,
-`verbs`, `readonly`, `classifier`, `force`, `eco`, `boost`, `reset`, `stats`,
+`verbs`, `generic`, `readonly`, `classifier`, `force`, `eco`, `boost`, `reset`, `stats`,
 `defaults`).
 
 ## Desenvolver

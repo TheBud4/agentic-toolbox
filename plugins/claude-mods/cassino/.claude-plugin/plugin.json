@@ -1,5 +1,8 @@
 {
   "name": "cassino",
   "version": "0.1.0",
-  "description": "Roleta girando quando o Claude começa a trabalhar e jackpot de caça-níqueis quando termina"
+  "description": "Roleta girando quando o Claude começa a trabalhar e jackpot de caça-níqueis quando termina",
+  "author": {
+    "name": "TheBud4"
+  }
 }
