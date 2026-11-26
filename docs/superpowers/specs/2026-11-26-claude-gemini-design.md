@@ -177,9 +177,9 @@ que travavam a sessão.
 O spike (`2026-11-26-agy-spike.md`) mostrou que o `agy` não confina a escrita sozinho. Escolhida a saída
 **`bwrap`**: o motor roda o `agy` dentro de `bwrap --ro-bind / / --dev /dev --proc /proc --bind <worktree>
 <worktree> --bind ~/.gemini ~/.gemini --chdir <worktree>` (modo `leitura`: sem nenhum `--bind` de escrita
-além de `~/.gemini`). Segunda camada: `deny` de `write_file(<raiz do repo>)` e `write_file($HOME)` no
-`--settings`, e `allow` de `read_file`/`write_file` com alvo **diretório** (sem `**`). O worktree fica em
-`<raiz>/.worktrees/` como previsto. Sem `bwrap` no PATH: o motor não roda o `agy` (`status: falhou`, motivo
+além de `~/.gemini`). No `--settings`, `allow` de `read_file`/`write_file` com alvo **diretório** (sem `**`).
+Sem camada de `deny`: como `deny` casa por prefixo e vence o `allow`, negar a raiz do repo ou o `$HOME`
+bloquearia o próprio worktree; a garantia é o `bwrap`. O worktree fica em `<raiz>/.worktrees/` como previsto. Sem `bwrap` no PATH: o motor não roda o `agy` (`status: falhou`, motivo
 pedindo o pacote `bubblewrap`, `escalar: true`). Resultado estruturado lido de `.structured_output`.
 
 ### Spike inicial (primeira tarefa do plano)
