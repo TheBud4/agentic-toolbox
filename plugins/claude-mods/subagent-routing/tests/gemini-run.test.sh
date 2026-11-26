@@ -87,5 +87,49 @@ done
 OUT="$(FAKE_AGY_MODO=cota roda --modelo gemini-4-hydrogen-medium --modo leitura)"
 assert_contains "cota: motivo" "cota" "$(campo .motivo)"
 
+
+# 7. Escrita: worktree com o estado sujo, isolado e ignorado
+printf 'v1\n' > "$REPO/mod.txt"; printf 'some\n' > "$REPO/apagar.txt"; printf '\x00\x01bin' > "$REPO/bin.dat"
+git -C "$REPO" add mod.txt apagar.txt bin.dat && git -C "$REPO" commit -qm "mais arquivos"
+printf 'v2\n' > "$REPO/mod.txt"; rm "$REPO/apagar.txt"; printf '\x00\x02bin2' > "$REPO/bin.dat"; printf 'novo\n' > "$REPO/novo.txt"
+ANTES="$(git -C "$REPO" status --porcelain | sort)"
+OUT="$(FAKE_AGY_MODO=ok TAREFA="Ajustar o parser" roda --modelo gemini-4-hydrogen-high --modo escrita)"
+WT="$(campo .worktree)"
+assert_eq "escrita: worktree em .worktrees" "$REPO/.worktrees/gemini-ajustar-o-parser-20261126120000" "$WT"
+assert_eq "escrita: branch" "gemini/ajustar-o-parser-20261126120000" "$(campo .branch)"
+cmp -s "$REPO/mod.txt" "$WT/mod.txt" && ok || nok "escrita: arquivo modificado copiado"
+[ ! -e "$WT/apagar.txt" ] && ok || nok "escrita: arquivo apagado também some no worktree"
+cmp -s "$REPO/bin.dat" "$WT/bin.dat" && ok || nok "escrita: binário alterado copiado"
+cmp -s "$REPO/novo.txt" "$WT/novo.txt" && ok || nok "escrita: não rastreado copiado"
+assert_eq "escrita: raiz não mudou" "$ANTES" "$(git -C "$REPO" status --porcelain | sort)"
+assert_contains "escrita: .worktrees/ no exclude" ".worktrees/" "$(cat "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)/info/exclude")"
+assert_not_contains "escrita: .worktrees fora do status" ".worktrees" "$(git -C "$REPO" status --porcelain)"
+assert_eq "escrita: sem verificar não commita" "sem_verificacao" "$(campo .status)"
+assert_eq "escrita: sem commit" "null" "$(campo .commit)"
+assert_eq "escrita: base é o estado de partida" "gemini: estado de partida (mudanças não commitadas)" "$(git -C "$WT" log -1 --format=%s "$(campo .base)")"
+
+# 8. Escrita com verificação: settings restritos, commit e diffstat
+OUT="$(FAKE_AGY_MODO=edita TAREFA="Criar alterado" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'test -f alterado.txt')"
+LOG="$(cat "$FAKE_AGY_LOG")"; WT="$(campo .worktree)"
+assert_contains "escrita: --mode accept-edits" "arg: accept-edits" "$LOG"
+assert_contains "escrita: cwd no worktree" "cwd: $WT" "$LOG"
+assert_contains "escrita: write_file só no worktree" "write_file($WT)" "$LOG"
+assert_contains "escrita: command da verificação" "command(test -f alterado.txt)" "$LOG"
+assert_not_contains "escrita: nenhuma regra (*)" "(*)" "$LOG"
+assert_eq "escrita: concluido" "concluido" "$(campo .status)"
+assert_eq "escrita: verificação passou" "0" "$(campo .verificacao.exit)"
+assert_eq "escrita: arquivos pelo git" '["alterado.txt"]' "$(jq -c .arquivos <<<"$OUT")"
+[ -n "$(campo .diffstat)" ] && ok || nok "escrita: diffstat preenchido"
+MSG="$(git -C "$WT" log -1 --format=%B)"
+assert_contains "escrita: mensagem gemini:" "gemini: " "$MSG"
+assert_not_contains "escrita: sem Co-Authored-By" "Co-Authored-By" "$MSG"
+assert_eq "escrita: commit é o HEAD do worktree" "$(git -C "$WT" rev-parse HEAD)" "$(campo .commit)"
+assert_eq "escrita: diff base..commit só tem o do Gemini" "alterado.txt" "$(git -C "$WT" diff --name-only "$(campo .base)" "$(campo .commit)")"
+
+# 9. Verificação com aspas e pipe chega intacta
+OUT="$(FAKE_AGY_MODO=ok TAREFA="Aspas" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'printf "%s\n" "a b" | grep -q "a b"')"
+assert_eq "verificar com aspas e pipe: exit 0" "0" "$(campo .verificacao.exit)"
+assert_eq "verificar com aspas e pipe: concluido" "concluido" "$(campo .status)"
+
 echo "Resultado: $pass/$((pass + fail)) testes passaram ($fail falhas)"
 (( fail == 0 ))

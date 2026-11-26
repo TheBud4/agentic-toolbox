@@ -45,14 +45,14 @@ tarefa="$(cat)"
 raiz="$(cd "$raiz" && pwd)"
 
 # Estado que vai para o JSON final.
-status="falhou"; motivo=""; resumo=""; arquivos='[]'; diffstat=""; worktree=""; branch=""; commit=""
+status="falhou"; motivo=""; resumo=""; arquivos='[]'; diffstat=""; worktree=""; branch=""; commit=""; base=""
 verificacao='null'; relato='null'; duvidas='[]'; escala=false; tentativas='[]'
 
 emitir_json() {
   jq -n \
     --arg modelo "$modelo" --arg modo "$modo" --arg status "$status" --arg motivo "$motivo" \
     --arg resumo "$resumo" --argjson arquivos "$arquivos" --arg diffstat "$diffstat" \
-    --arg worktree "$worktree" --arg branch "$branch" --arg commit "$commit" \
+    --arg worktree "$worktree" --arg branch "$branch" --arg commit "$commit" --arg base "$base" \
     --argjson verificacao "$verificacao" --argjson relato "$relato" --argjson duvidas "$duvidas" \
     --argjson escalar "$escala" --argjson tentativas "$tentativas" \
     '{modelo:$modelo, modo:$modo, status:$status, motivo:$motivo, resumo:$resumo, arquivos:$arquivos,
@@ -60,6 +60,7 @@ emitir_json() {
       worktree:(if $worktree == "" then null else $worktree end),
       branch:(if $branch == "" then null else $branch end),
       commit:(if $commit == "" then null else $commit end),
+      base:(if $base == "" then null else $base end),
       verificacao:$verificacao, relato_gemini:$relato, duvidas:$duvidas, escalar:$escalar,
       tentativas:$tentativas}'
 }
@@ -170,6 +171,101 @@ if [ "$modo" = leitura ]; then
   terminar
 fi
 
-# --- Modo escrita (Task 3) ---------------------------------------------------
-motivo="modo escrita ainda não implementado"
+# --- Modo escrita -------------------------------------------------------------
+
+git_raiz() { git -C "$raiz" "$@"; }
+git_wt() {
+  # Sem identidade configurada no repo, assina como gemini-run.
+  if [ -z "$(git -C "$worktree" config user.name || true)" ]; then
+    git -C "$worktree" -c user.name=gemini-run -c user.email=gemini-run@localhost "$@"
+  else
+    git -C "$worktree" "$@"
+  fi
+}
+
+slug_de() { # primeira linha da tarefa, em minúsculas ASCII, até 30 caracteres
+  local s
+  s="$(head -n 1 <<<"$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | tr -s '-' | sed 's/^-//; s/-$//')"
+  s="${s:0:30}"; s="${s%-}"
+  printf '%s\n' "${s:-tarefa}"
+}
+
+# Cria o worktree a partir do HEAD + o estado sujo da raiz (modificados, apagados, binários e
+# não rastreados). Com estado sujo, ele vira o commit "estado de partida", que é a $base: o
+# Claude integra só o trabalho do Gemini com git diff <base> <commit>.
+preparar_worktree() {
+  local ts slug exclude
+  ts="${GEMINI_RUN_TS:-$(date +%Y%m%d%H%M%S)}"
+  slug="$(slug_de "$tarefa")"
+  worktree="$raiz/.worktrees/gemini-$slug-$ts"
+  branch="gemini/$slug-$ts"
+  exclude="$(git_raiz rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+  if ! git_raiz check-ignore -q ".worktrees/x"; then
+    mkdir -p "$(dirname "$exclude")"
+    printf '.worktrees/\n' >> "$exclude"
+  fi
+  git_raiz worktree add -q -b "$branch" "$worktree" HEAD
+  local patch
+  patch="$(mktemp)"
+  git_raiz diff HEAD --binary > "$patch"
+  [ -s "$patch" ] && git -C "$worktree" apply --whitespace=nowarn "$patch"
+  rm -f "$patch"
+  git_raiz ls-files -o --exclude-standard -z | tar -C "$raiz" --null -T - -cf - | tar -C "$worktree" -xf -
+  if [ -n "$(git -C "$worktree" status --porcelain)" ]; then
+    git_wt add -A
+    git_wt commit -q -m "gemini: estado de partida (mudanças não commitadas)"
+  fi
+  base="$(git -C "$worktree" rev-parse HEAD)"
+}
+
+verificar_no_worktree() { # preenche $verificacao; devolve o código do comando
+  local saida codigo
+  set +e
+  saida="$(cd "$worktree" && timeout "$timeout_execucao" bash -c "$verificar" 2>&1)"
+  codigo=$?
+  set -e
+  verificacao="$(jq -cn --arg c "$verificar" --argjson e "$codigo" --arg u "$(tail -n 20 <<<"$saida")" \
+    '{cmd:$c, exit:$e, ultimas_linhas:$u}')"
+  return "$codigo"
+}
+
+# Arquivos e diffstat do trabalho do Gemini (contra a base), pelo git, não pelo relato.
+medir_mudancas() {
+  git_wt add -A
+  arquivos="$(git -C "$worktree" diff --cached --name-only "$base" | jq -Rsc 'split("\n") | map(select(. != ""))')"
+  diffstat="$(git -C "$worktree" diff --cached --stat "$base" | tail -n 1 | sed 's/^ *//')"
+}
+
+prompt_escrita() {
+  printf '%s\n' "Você está num worktree git isolado: $worktree." \
+    "Faça a tarefa abaixo editando só arquivos dentro dele. Não faça commit nem mude de branch." \
+    "${verificar:+O resultado será conferido com: $verificar}" \
+    "Ao terminar, responda no schema pedido (status, resumo, arquivos, duvidas)." "" "Tarefa:" "$tarefa"
+}
+
+preparar_worktree
+rodar_agy "$modelo" "$worktree" 1 "$(prompt_escrita)"
+falha="$(classificar_falha)"
+case "$falha" in
+  ok)
+    extrair_relato
+    medir_mudancas
+    estado_gemini="$(jq -r '.status // "concluido"' <<<"$relato" 2>/dev/null || echo concluido)"
+    if [ "$estado_gemini" = bloqueado ]; then
+      status=bloqueado; motivo="o Gemini parou: veja duvidas"
+    elif [ -z "$verificar" ]; then
+      status=sem_verificacao; motivo="sem comando de verificação: nada foi commitado; verifique antes de integrar"
+    elif verificar_no_worktree; then
+      git_wt commit -q --allow-empty -m "gemini: ${resumo:-tarefa concluída}"
+      commit="$(git -C "$worktree" rev-parse HEAD)"
+      status=concluido
+    else
+      motivo="verificação falhou"; escala=true
+    fi ;;
+  cota) motivo="cota do Gemini esgotada"; escala=true ;;
+  login) motivo="agy sem login (rode agy e entre na conta)"; escala=true ;;
+  tempo) motivo="tempo esgotado (${timeout_execucao}s)"; escala=true ;;
+  *) motivo="agy falhou (código $codigo_agy): $(tail -n 3 <<<"$erro_agy" | tr '\n' ' ')"; escala=true ;;
+esac
+registrar_tentativa "$modelo" "$status"
 terminar
