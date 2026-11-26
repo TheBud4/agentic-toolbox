@@ -24,6 +24,7 @@ scripts_shell=(harnesses/_shared/bin/*.sh harnesses/*/template/.harness/bin/*.sh
 
 etapa "scripts compartilhados em sincronia" scripts/sync-shared.sh --check
 etapa "sintaxe bash" bash -c 'for f in "$@"; do bash -n "$f" || exit 1; done' _ "${scripts_shell[@]}"
+etapa "skills com stub" scripts/check-skills.sh
 if command -v shellcheck >/dev/null 2>&1; then
   etapa "shellcheck" shellcheck -S warning -x "${scripts_shell[@]}"
 else
