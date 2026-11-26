@@ -113,3 +113,4 @@ Sem compactação: trabalhe até ~40% do contexto, atualize os arquivos e deixe 
 | `anota: <ideia>` | acrescenta a ideia em "## Depois" no `plan.md`, responde em 1 linha e volta ao passo |
 | `salvar` | atualiza `state.json` e `session.md` e responde só: `Salvo: <âncora>. Pronto para /clear.` Faça o mesmo ao ouvir "vou parar", "por hoje é isso" ou "tchau". |
 | `detalha` | libera o limite de 12 linhas na próxima resposta |
+| `/continue` | depois do `/clear`: retoma o passo atual ou avança para o próximo e apresenta (você continua escrevendo o código) |

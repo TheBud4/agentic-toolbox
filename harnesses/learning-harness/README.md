@@ -56,6 +56,7 @@ Resumo. As regras completas estão em [`template/AGENTS.md`](template/AGENTS.md)
 | `anota: <ideia>` | guarda a ideia em "Depois" no `plan.md` e volta ao passo |
 | `salvar` | atualiza a memória; pronto para `/clear`. Também ao dizer "vou parar", "por hoje é isso" ou "tchau" |
 | `detalha` | libera o limite de 12 linhas na próxima resposta |
+| `/continue` | depois do `/clear`: retoma o passo atual ou avança para o próximo e apresenta (você continua escrevendo o código) |
 
 ---
 
@@ -100,11 +101,11 @@ seu-projeto/
 ├── CLAUDE.md                # Importa AGENTS.md, memória e regras do projeto (Claude Code)
 ├── .claude/
 │   ├── settings.json        # Hooks (PreToolUse, PostToolUse, SessionStart, Stop) e permissões de doc (via /start)
-│   └── skills/start/        # Stub /start (aponta para .agents/skills/start/)
+│   └── skills/              # Stubs /start e /continue (apontam para .agents/skills/)
 ├── .agents/
 │   ├── hooks.json           # Mesmos hooks com --antigravity (via ../.harness/bin/)
 │   ├── rules/projeto.md     # Config do projeto (idioma, stack, teto de contexto)
-│   └── skills/start/        # Skill /start de onboarding (fonte única)
+│   └── skills/              # Skills /start (onboarding) e /continue (fonte única)
 └── .harness/
     ├── .gitignore           # Ignora state.json, session.md, logs/, locks/ e legado/
     ├── bin/                 # guard.sh, guard-orcamento.sh, check-context.sh, carregar.sh
@@ -159,13 +160,13 @@ Edite o perfil com o que você domina, o que está aprendendo e como prefere apr
 
 ## 🧭 7. Uso no dia a dia
 
-1. **Abrir a sessão:** `claude` na raiz do projeto. A primeira resposta mostra a âncora, a linha `Carreguei: …` e a próxima ação. Confira se bate com onde você parou.
+1. **Abrir a sessão:** `claude` na raiz do projeto e `/continue`. O agente mostra a âncora, a linha `Carreguei: …` e a próxima ação (ou avança para o próximo passo, se o anterior terminou). Confira se bate com onde você parou.
 2. **Começar um passo:** diga o que quer fazer ("como faço X?"). O agente responde no modo Apresentar, com a fonte, e termina com **Sua vez**.
 3. **Programar:** você escreve o código no editor.
 4. **Travou:** cole o erro, ou digite `dica` (sobe 1 degrau) ou `travei` (sobe 2). Cada resposta traz o trecho da documentação; abra o link quando quiser conferir.
 5. **Terminou o passo:** avise ("pronto", "terminei"). O agente roda a verificação do `state.json`, faz o review de 3 linhas e avança o plano.
 6. **Ideia paralela:** `anota: <ideia>` guarda no `plan.md` sem desviar do passo.
-7. **Contexto cheio** (perto de 40%): `salvar`, depois `/clear`. A sessão nova recarrega sozinha.
+7. **Contexto cheio** (perto de 40%): `salvar`, depois `/clear` e `/continue`. A sessão nova recarrega sozinha.
 8. **Parar por hoje:** `salvar` (ou "vou parar", "tchau") e feche. Na próxima vez, o passo 1 retoma de onde parou.
 
 **Resgate** (quando você quer que o agente escreva o código):
