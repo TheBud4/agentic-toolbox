@@ -20,7 +20,9 @@ etapa() { # <nome> <comando...>
 pular() { printf '\n== %s\npulado: %s\n' "$1" "$2"; pulados+=("$1 ($2)"); }
 
 scripts_shell=(harnesses/_shared/bin/*.sh harnesses/*/template/.harness/bin/*.sh
-  harnesses/developing-harness/template/.harness/git-hooks/* harnesses/*/tests/*.sh scripts/*.sh)
+  harnesses/developing-harness/template/.harness/git-hooks/* harnesses/*/tests/*.sh scripts/*.sh
+  plugins/claude-mods/subagent-routing/bin/gemini-run plugins/claude-mods/subagent-routing/tests/*.sh
+  plugins/claude-mods/subagent-routing/tests/fake-agy)
 
 etapa "scripts compartilhados em sincronia" scripts/sync-shared.sh --check
 etapa "sintaxe bash" bash -c 'for f in "$@"; do bash -n "$f" || exit 1; done' _ "${scripts_shell[@]}"
@@ -34,6 +36,7 @@ fi
 etapa "developing-harness: hooks" harnesses/developing-harness/tests/hooks.test.sh
 etapa "developing-harness: check-secrets" harnesses/developing-harness/tests/check-secrets.test.sh
 etapa "learning-harness: hooks" harnesses/learning-harness/tests/hooks.test.sh
+etapa "subagent-routing: motor gemini-run" plugins/claude-mods/subagent-routing/tests/gemini-run.test.sh
 
 if (( ! so_harness )); then
   mods=(subagent-routing usage-band cassino)

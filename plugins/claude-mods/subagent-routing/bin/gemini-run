@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Motor do roteamento Gemini: roda uma tarefa no agy (Antigravity CLI) dentro do bwrap e
+# devolve UM objeto JSON no stdout. Chamado pela ferramenta gemini_run do subagent-routing;
+# também serve à mão.
+#
+#   gemini-run --modelo <id> --modo escrita|leitura [--verificar <cmd>] [--raiz <dir>]
+#              [--escalar <id>[,<id>…]] [--revisao] [--timeout-execucao <s>] [--timeout-total <s>]
+#   A tarefa vem no stdin.
+#
+# Sai 2 com uso errado; nos demais casos sai 0 e o resultado vai no campo "status".
+# Confinamento: o agy roda com o disco só leitura (bwrap), menos o worktree (modo escrita)
+# e ~/.gemini (dados do próprio agy). Ver docs/superpowers/specs/2026-11-26-agy-spike.md.
+#
+# Env (testes): GEMINI_RUN_AGY (binário do agy), GEMINI_RUN_BWRAP (binário do bwrap),
+# GEMINI_RUN_TS (carimbo de tempo fixo).
+set -euo pipefail
+
+AGY="${GEMINI_RUN_AGY:-agy}"
+BWRAP="${GEMINI_RUN_BWRAP:-bwrap}"
+DIR_MOTOR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCHEMA="$DIR_MOTOR/gemini-run.schema.json"
+
+uso() { echo "uso: gemini-run --modelo <id> --modo escrita|leitura [--verificar <cmd>] [--raiz <dir>] [--escalar <ids>] [--revisao] [--timeout-execucao <s>] [--timeout-total <s>] < tarefa" >&2; exit 2; }
+
+modelo=""; modo=""; verificar=""; raiz="$PWD"; escalar=""; revisao=0
+timeout_execucao=1200; timeout_total=3600
+# shellcheck disable=SC2034  # escalar: usada pela cadeia de escalonamento (Task 4)
+while (( $# > 0 )); do
+  case "$1" in
+    --modelo) modelo="${2:-}"; shift 2 ;;
+    --modo) modo="${2:-}"; shift 2 ;;
+    --verificar) verificar="${2:-}"; shift 2 ;;
+    --raiz) raiz="${2:-}"; shift 2 ;;
+    --escalar) escalar="${2:-}"; shift 2 ;;
+    --revisao) revisao=1; shift ;;
+    --timeout-execucao) timeout_execucao="${2:-}"; shift 2 ;;
+    --timeout-total) timeout_total="${2:-}"; shift 2 ;;
+    *) uso ;;
+  esac
+done
+[ -n "$modelo" ] || uso
+[ "$modo" = escrita ] || [ "$modo" = leitura ] || uso
+[[ "$timeout_execucao" =~ ^[0-9]+$ && "$timeout_total" =~ ^[0-9]+$ ]] || uso
+tarefa="$(cat)"
+raiz="$(cd "$raiz" && pwd)"
+
+# Estado que vai para o JSON final.
+status="falhou"; motivo=""; resumo=""; arquivos='[]'; diffstat=""; worktree=""; branch=""; commit=""
+verificacao='null'; relato='null'; duvidas='[]'; escala=false; tentativas='[]'
+
+emitir_json() {
+  jq -n \
+    --arg modelo "$modelo" --arg modo "$modo" --arg status "$status" --arg motivo "$motivo" \
+    --arg resumo "$resumo" --argjson arquivos "$arquivos" --arg diffstat "$diffstat" \
+    --arg worktree "$worktree" --arg branch "$branch" --arg commit "$commit" \
+    --argjson verificacao "$verificacao" --argjson relato "$relato" --argjson duvidas "$duvidas" \
+    --argjson escalar "$escala" --argjson tentativas "$tentativas" \
+    '{modelo:$modelo, modo:$modo, status:$status, motivo:$motivo, resumo:$resumo, arquivos:$arquivos,
+      diffstat:$diffstat,
+      worktree:(if $worktree == "" then null else $worktree end),
+      branch:(if $branch == "" then null else $branch end),
+      commit:(if $commit == "" then null else $commit end),
+      verificacao:$verificacao, relato_gemini:$relato, duvidas:$duvidas, escalar:$escalar,
+      tentativas:$tentativas}'
+}
+terminar() { emitir_json; exit 0; }
+
+# Imprime o motivo da recusa, ou nada se o modelo é permitido.
+validar_modelo() {
+  case "$1" in
+    *flash*) echo "modelo $1 recusado: família Flash em descontinuação" ;;
+    gemini-4-argon-*|gpt-oss-*) echo "modelo $1 recusado: sai do Antigravity em 30/11/2026" ;;
+    gemini-4-hydrogen-low|gemini-4-hydrogen-medium|gemini-4-hydrogen-high|gemini-4-hydrogen-xhigh) ;;
+    gemini-4-neon-low|gemini-4-neon-medium|gemini-4-neon-high|gemini-4-neon-xhigh) ;;
+    gemini-4-carbon-low|gemini-4-carbon-medium|gemini-4-carbon-high) ;;
+    *) echo "modelo $1 recusado: fora da lista permitida (Hydrogen, Neon, Carbon)" ;;
+  esac
+}
+
+# --settings do agy. Alvos de arquivo são diretórios (o agy casa por prefixo; ** não existe).
+montar_settings() { # <dir de trabalho> <pode escrever 0|1>
+  local dir="$1" escreve="$2" regras
+  regras="$(jq -cn --arg d "$dir" '["read_file(" + $d + ")"]')"
+  if [ "$escreve" = 1 ]; then
+    regras="$(jq -c --arg d "$dir" '. + ["write_file(" + $d + ")"]' <<<"$regras")"
+    [ -n "$verificar" ] && regras="$(jq -c --arg c "$verificar" '. + ["command(" + $c + ")"]' <<<"$regras")"
+  fi
+  if (( revisao )); then
+    regras="$(jq -c '. + ["command(git diff)", "command(git log)", "command(git show)"]' <<<"$regras")"
+  fi
+  jq -cn --argjson a "$regras" '{permissions:{allow:$a}}'
+}
+
+# Roda o agy uma vez. Saída do agy em $saida_agy, stderr em $erro_agy, código em $codigo_agy.
+rodar_agy() { # <modelo> <dir de trabalho> <pode escrever 0|1> <prompt>
+  local m="$1" dir="$2" escreve="$3" prompt="$4" modo_agy settings
+  local -a bw=("$BWRAP" --ro-bind / / --dev /dev --proc /proc)
+  mkdir -p "$HOME/.gemini"
+  bw+=(--bind "$HOME/.gemini" "$HOME/.gemini")
+  if [ "$escreve" = 1 ]; then
+    bw+=(--bind "$dir" "$dir"); modo_agy=accept-edits
+  else
+    modo_agy=plan
+  fi
+  bw+=(--chdir "$dir")
+  settings="$(montar_settings "$dir" "$escreve")"
+  local out err
+  out="$(mktemp)"; err="$(mktemp)"
+  set +e
+  timeout "$timeout_execucao" "${bw[@]}" "$AGY" --model "$m" --mode "$modo_agy" \
+    --output-format json --json-schema "$SCHEMA" --print-timeout "${timeout_execucao}s" \
+    --settings "$settings" -p "$prompt" >"$out" 2>"$err"
+  codigo_agy=$?
+  set -e
+  saida_agy="$(cat "$out")"; erro_agy="$(cat "$err")"
+  rm -f "$out" "$err"
+}
+
+# cota | login | tempo | outra | ok
+classificar_falha() {
+  if (( codigo_agy == 124 )); then echo tempo; return; fi
+  if grep -qiE 'exhausted your quota|RESOURCE_EXHAUSTED|MODEL_CAPACITY_EXHAUSTED|quota' <<<"$erro_agy$saida_agy"; then echo cota; return; fi
+  if grep -qiE 'UNAUTHENTICATED|\b401\b|sign in|not logged in' <<<"$erro_agy$saida_agy"; then echo login; return; fi
+  if (( codigo_agy != 0 )) || [ "$(jq -r '.status // empty' <<<"$saida_agy" 2>/dev/null)" != SUCCESS ]; then echo outra; return; fi
+  echo ok
+}
+
+# Lê o resultado estruturado (.structured_output) do JSON do agy.
+extrair_relato() {
+  relato="$(jq -c '.structured_output // null' <<<"$saida_agy" 2>/dev/null || echo null)"
+  [ -n "$relato" ] || relato=null
+  if [ "$relato" != null ]; then
+    resumo="$(jq -r '.resumo // ""' <<<"$relato")"
+    arquivos="$(jq -c '.arquivos // []' <<<"$relato")"
+    duvidas="$(jq -c '.duvidas // []' <<<"$relato")"
+  else
+    resumo="$(jq -r '.response // ""' <<<"$saida_agy" 2>/dev/null || true)"
+  fi
+}
+
+registrar_tentativa() { # <modelo> <status>
+  tentativas="$(jq -c --arg m "$1" --arg s "$2" '. + [{modelo:$m, status:$s}]' <<<"$tentativas")"
+}
+
+# --- Pré-condições -----------------------------------------------------------
+recusa="$(validar_modelo "$modelo")"
+if [ -n "$recusa" ]; then motivo="$recusa"; terminar; fi
+if ! command -v "$BWRAP" >/dev/null 2>&1; then
+  motivo="bwrap não encontrado: instale o pacote bubblewrap (o agy só roda confinado)"; escala=true; terminar
+fi
+if ! command -v "$AGY" >/dev/null 2>&1; then
+  motivo="agy não encontrado no PATH (Antigravity CLI)"; escala=true; terminar
+fi
+
+# --- Modo leitura ------------------------------------------------------------
+if [ "$modo" = leitura ]; then
+  rodar_agy "$modelo" "$raiz" 0 "$tarefa"
+  falha="$(classificar_falha)"
+  case "$falha" in
+    ok)
+      extrair_relato
+      status="$(jq -r '.status // "concluido"' <<<"$relato" 2>/dev/null || echo concluido)"
+      [ "$status" = null ] && status=concluido ;;
+    cota) motivo="cota do Gemini esgotada"; escala=true ;;
+    login) motivo="agy sem login (rode agy e entre na conta)"; escala=true ;;
+    tempo) motivo="tempo esgotado (${timeout_execucao}s)"; escala=true ;;
+    *) motivo="agy falhou (código $codigo_agy): $(tail -n 3 <<<"$erro_agy" | tr '\n' ' ')"; escala=true ;;
+  esac
+  registrar_tentativa "$modelo" "$status"
+  terminar
+fi
+
+# --- Modo escrita (Task 3) ---------------------------------------------------
+motivo="modo escrita ainda não implementado"
+terminar

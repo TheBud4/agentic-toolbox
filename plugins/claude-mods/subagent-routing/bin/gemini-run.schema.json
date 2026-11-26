@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "properties": {
+    "status": { "type": "string", "enum": ["concluido", "bloqueado", "falhou"] },
+    "resumo": { "type": "string" },
+    "arquivos": { "type": "array", "items": { "type": "string" } },
+    "comandos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": { "cmd": { "type": "string" }, "resultado": { "type": "string" } },
+        "required": ["cmd", "resultado"]
+      }
+    },
+    "duvidas": { "type": "array", "items": { "type": "string" } }
+  },
+  "required": ["status", "resumo", "arquivos", "duvidas"]
+}

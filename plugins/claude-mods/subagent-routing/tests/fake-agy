@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# agy falso para os testes do bin/gemini-run. Grava os argumentos, o cwd e o prompt em
+# $FAKE_AGY_LOG e responde no formato real do agy (--output-format json, ver o spike).
+#   FAKE_AGY_MODO: ok | edita | falha-verif | cota | sem-login | dorme
+set -uo pipefail
+
+log="${FAKE_AGY_LOG:-/dev/null}"
+prompt=""
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  [ "${args[i]}" = "-p" ] && prompt="${args[i+1]:-}"
+done
+{
+  echo "=== chamada"
+  printf 'arg: %s\n' "$@"
+  echo "cwd: $PWD"
+  echo "ls: $(ls -A | tr '\n' ' ')"
+  echo "prompt: $prompt"
+} >> "$log"
+
+resposta() { # <status-estruturado> <resumo> <arquivos-json>
+  jq -cn --arg st "$1" --arg r "$2" --argjson a "$3" \
+    '{conversation_id:"fake", status:"SUCCESS", response:$r,
+      structured_output:{status:$st, resumo:$r, arquivos:$a, duvidas:[]},
+      usage:{input_tokens:1, output_tokens:1}}'
+}
+
+case "${FAKE_AGY_MODO:-ok}" in
+  ok) resposta concluido "resumo-fake" '[]' ;;
+  edita) echo "feito" > alterado.txt; resposta concluido "criei alterado.txt" '["alterado.txt"]' ;;
+  falha-verif) echo "tentativa" > "tentativa-$RANDOM.txt"; resposta concluido "tentei" '[]' ;;
+  cota) echo "Error: You have exhausted your quota on this model." >&2; exit 1 ;;
+  sem-login) echo "Error: UNAUTHENTICATED (401): please sign in." >&2; exit 1 ;;
+  dorme) sleep 30; resposta concluido "acordei" '[]' ;;
+esac
