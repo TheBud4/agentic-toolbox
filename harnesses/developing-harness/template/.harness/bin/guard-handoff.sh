@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Vigia o orçamento de linhas do .harness/handoff.md (alvo 25, limite 50).
-#   Claude Code (PostToolUse):    guard-handoff.sh                (JSON systemMessage)
+#   Claude Code (PostToolUse):    guard-handoff.sh                (JSON additionalContext para o modelo + systemMessage para o usuário)
 #   Antigravity (PostInvocation): guard-handoff.sh --antigravity  (JSON injectSteps ephemeralMessage)
 set -euo pipefail
 
@@ -42,7 +42,7 @@ else
   lines="$(wc -l < "$file" | tr -d ' ')"
   if (( lines > budget )); then
     msg="guard-handoff: .harness/handoff.md tem $lines linhas (alvo 25, limite $budget). Enxugue mantendo só o snapshot atual."
-    jq -cn --arg m "$msg" '{systemMessage:$m}' || true
+    jq -cn --arg m "$msg" '{systemMessage:$m, hookSpecificOutput:{hookEventName:"PostToolUse", additionalContext:$m}}' || true
   fi
 fi
 

@@ -15,6 +15,9 @@ else
 fi
 
 h="$root/.harness"
+# Travas ficam na raiz principal (a sessão pode abrir dentro de um worktree).
+common="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+locks="$h/locks"; [ -n "$common" ] && locks="$(dirname "$common")/.harness/locks"
 
 texto() {
   echo "## Contexto do harness (recarregado automaticamente)"
@@ -37,9 +40,17 @@ texto() {
     cat "$HOME/.harness/perfil.md"
     echo
   fi
-  if [ -s "$h/locks/testes-travados" ]; then
+  local travas
+  travas="$(
+    [ -s "$locks/testes-travados" ] && cat "$locks/testes-travados"
+    for f in "$locks"/testes-travados.d/*; do
+      [ -f "$f" ] && sed -E "s/^[0-9a-f]{64}  /$(basename "$f"): /" "$f"
+    done
+    true
+  )"
+  if [ -n "$travas" ]; then
     echo "### Testes travados (read-only)"
-    cat "$h/locks/testes-travados"
+    printf '%s\n' "$travas"
     echo
   fi
 }

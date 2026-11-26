@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Push do agente é livre, menos para main/master no remoto: a main do remoto só muda por PR
+# (Squash & Merge do usuário) ou com .harness/locks/main-liberado (< 10 min).
+# Pega qualquer forma: git push origin HEAD:main, feat:main, --all, --mirror, --delete main.
+set -euo pipefail
+# shellcheck source=_comum.sh
+source "$(dirname "$0")/_comum.sh"
+
+agente || { cat >/dev/null; exit 0; }
+liberado main-liberado && { cat >/dev/null; exit 0; }
+
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master)
+      echo "harness: push para ${remote_ref#refs/heads/} no remoto só por PR (Squash & Merge do usuário) ou com main-liberado. Faça push da sua branch: git push -u origin <branch>" >&2
+      exit 1 ;;
+  esac
+done
+exit 0

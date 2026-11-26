@@ -27,6 +27,8 @@ Configura o `developing-harness` neste repositório sem sobrescrever contexto ú
    - `.harness/state.json` — `fase: "pronto"`, `branch` atual e `verificacao.cmd`.
    - `.harness/handoff.md` — snapshot inicial derivado do repo (≤ 25 linhas).
 4. **Validar ambiente e hooks:**
-   - Confirme que `jq` está instalado (`command -v jq`) e que os scripts em `.harness/bin/*.sh` são executáveis.
+   - Confirme que `jq` está instalado (`command -v jq`) e que `.harness/bin/*.sh` e `.harness/git-hooks/*` são executáveis.
+   - Git hooks: rode `git config --get core.hooksPath` e procure `.husky/`, `lefthook.yml` ou hooks próprios em `.git/hooks/`. Se não houver nada, peça ao usuário rodar `git config core.hooksPath .harness/git-hooks` (o `guard.sh` não deixa o agente mexer em `core.hooksPath`). Se já houver, não troque: avise que a trava da `main` fica só no `guard.sh` até ele integrar os hooks.
+   - Peça ao usuário rodar `printf '.worktrees/\n' >> .git/info/exclude`, para os worktrees paralelos não aparecerem no `git status`.
    - Rode o comando de teste/build base (`> .harness/logs/baseline.log 2>&1`) e reporte o número real.
 5. **Fechar (≤ 10 linhas):** mostre o que foi configurado, se o baseline passou e sugira o próximo comando (`/spec` para feature nova ou `/work` no Modo Rápido).

@@ -18,7 +18,7 @@ Você é o revisor independente do **Developing Harness**. Avalia o trabalho em 
 ## Revisão em 2 passos
 
 ### Passo 1 — Conformidade, contrato e segurança (bloqueante)
-1. **Re-rodar gates:** execute build, lint e testes (`> .harness/logs/review.log 2>&1`). Confira que **cada `CA-NN`** da issue tem teste real rodando e verde.
+1. **Re-rodar gates:** execute build, lint e testes (`> .harness/logs/review.log 2>&1`). Confira que **cada `CA-NN`** da issue tem teste real rodando e verde. Se a tarefa tem Teste Travado, rode `.harness/bin/check-locks.sh <id>`: qualquer teste travado alterado é `CORRIGIR`.
 2. **Escopo e contrato:** leia `git diff main...HEAD`. Tudo que a issue pediu existe? Algo fora do escopo foi alterado? Desvios estão justificados?
 3. **Segurança (`SECURITY.md`):** rode `.harness/bin/check-secrets.sh` nos arquivos alterados; cheque validação no servidor, auth/IDOR, logs sem PII, queries parametrizadas e novas dependências (aprovadas + nome conferido contra typosquatting).
 4. **Vocabulário limpo:** confirme que `spec N`, `CA-NN` e `RF-NN` não vazaram para código de produção, README ou docs públicas.

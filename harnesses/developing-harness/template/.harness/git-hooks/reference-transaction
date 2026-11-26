@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# A main/master só muda pelo agente com .harness/locks/main-liberado (< 10 min), ou quando
+# o novo valor é o do upstream dela (git pull --ff-only, reset para origin/main).
+# Pega commit, merge (inclusive fast-forward), reset, rebase, update-ref e branch -f.
+set -euo pipefail
+# shellcheck source=_comum.sh
+source "$(dirname "$0")/_comum.sh"
+
+[ "${1:-}" = prepared ] || exit 0
+agente || { cat >/dev/null; exit 0; }
+
+while read -r _old new ref; do
+  case "$ref" in
+    refs/heads/main|refs/heads/master) ;;
+    *) continue ;;
+  esac
+  liberado main-liberado && continue
+  upstream="$(git rev-parse -q --verify "${ref#refs/heads/}@{upstream}" 2>/dev/null || true)"
+  [ -n "$upstream" ] && [ "$new" = "$upstream" ] && continue
+  echo "harness: ${ref#refs/heads/} só muda com liberação do usuário (touch .harness/locks/main-liberado, vale 10 min). Trabalhe numa branch: git switch -c feat/<id>-<slug>" >&2
+  exit 1
+done
+exit 0

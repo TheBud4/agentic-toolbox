@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Recusa o trailer Co-Authored-By em commits do agente.
+set -euo pipefail
+# shellcheck source=_comum.sh
+source "$(dirname "$0")/_comum.sh"
+
+agente || exit 0
+if grep -qiE '^[[:space:]]*Co-Authored-By:' "$1"; then
+  echo "harness: não inclua o trailer Co-Authored-By na mensagem de commit." >&2
+  exit 1
+fi

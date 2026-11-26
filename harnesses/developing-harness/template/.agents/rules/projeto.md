@@ -17,7 +17,7 @@ trigger: always_on
 | **Repositório GitHub** | `<owner/repo ou —>` |
 | **Entrega na `main`** | `pr-squash` \| `local-squash` |
 | **Paralelismo (WIP)** | `3` leves / `1` pesado |
-| **Teto de contexto (Antigravity, tokens)** | `200000` |
+| **Teto de contexto (tokens)** | `auto` — Claude Code: 1M se o modelo tiver `[1m]`, senão 200000; Antigravity: 200000. Troque por um número para fixar. |
 
 ## Fora de escopo (não tocar sem aprovação)
 - `<ex: pasta legado/, infra de produção>`

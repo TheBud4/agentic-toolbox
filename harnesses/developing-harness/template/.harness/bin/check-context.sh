@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stop: monitora uso de contexto e força 1 turno final para salvar handoff aos 70% (e alerta crítico aos 85%).
-#   Claude Code: check-context.sh                (exato via transcript_path; bloqueia com {"decision":"block"})
+#   Claude Code: check-context.sh                (tokens exatos do transcript; bloqueia com {"decision":"block"})
 #   Antigravity: check-context.sh --antigravity  (estimado por bytes do transcript; continua com {"decision":"continue"})
 set -euo pipefail
 
@@ -40,36 +40,47 @@ fi
 [ -n "$root" ] || root="$PWD"
 [ -n "$tpath" ] && [ -f "$tpath" ] || permitir
 
-# Janela de contexto: env var > projeto.md > padrão (200k; 1M se modelo [1m] no Claude Code)
+# Janela de contexto, nesta ordem:
+#   1. HARNESS_CONTEXT_WINDOW (número);
+#   2. campo "Teto de contexto" do .agents/rules/projeto.md, se for número (CC e AG);
+#   3. só no Claude Code: sufixo [1m] no "model" dos settings (local > projeto > usuário)
+#      ou em ANTHROPIC_MODEL. O transcript grava o ID da API (claude-…), que nunca traz [1m];
+#   4. 200000.
 window="${HARNESS_CONTEXT_WINDOW:-}"
+[[ "$window" =~ ^[0-9]+$ ]] || window=""
 if [ -z "$window" ] && [ -f "$root/.agents/rules/projeto.md" ]; then
-  cfg_win="$(grep -E 'Teto de contexto' "$root/.agents/rules/projeto.md" | grep -oE '[0-9]{5,7}' | head -n 1 || true)"
-  [ -n "$cfg_win" ] && window="$cfg_win"
+  # Número no início da 2ª coluna, com ou sem crases: o texto de ajuda depois pode ter números.
+  cfg_win="$(grep -m1 -E 'Teto de contexto' "$root/.agents/rules/projeto.md" | awk -F'|' '{print $3}' | sed -nE 's/^[[:space:]]*`?([0-9]+)([`[:space:]].*)?$/\1/p' || true)"
+  [[ "$cfg_win" =~ ^[0-9]+$ ]] && window="$cfg_win"
 fi
+if [ -z "$window" ] && [ "$ag" = 0 ]; then
+  modelo="${ANTHROPIC_MODEL:-}"
+  if [ -z "$modelo" ]; then
+    for cfg in "$root/.claude/settings.local.json" "$root/.claude/settings.json" "$HOME/.claude/settings.json"; do
+      [ -f "$cfg" ] || continue
+      modelo="$(jq -r '.model // empty' "$cfg" 2>/dev/null || true)"
+      [ -n "$modelo" ] && break
+    done
+  fi
+  [[ "$modelo" == *"[1m]"* ]] && window=1000000
+fi
+[ -n "$window" ] || window=200000
+(( window > 0 )) || permitir
 
 tokens=0
 if [ "$ag" = 0 ]; then
-  # Claude Code: lê o último turno assistente com usage real no transcript JSONL
-  parsed="$(jq -s -r '
-    [ .[] | select(.message.usage != null) ] | last |
+  # Claude Code: soma o input do último turno com usage real no transcript JSONL.
+  # Linha a linha (fromjson?): uma linha truncada não derruba a leitura do resto.
+  parsed="$(jq -nR -r '
+    [ inputs | fromjson? | objects | .message? | objects | select((.usage? | type) == "object") ] | last |
     if . == null then "" else
-      ((.message.usage.input_tokens // 0)
-       + (.message.usage.cache_creation_input_tokens // 0)
-       + (.message.usage.cache_read_input_tokens // 0) | tostring)
-      + " " + (.message.model // "")
+      ((.usage.input_tokens // 0)
+       + (.usage.cache_creation_input_tokens // 0)
+       + (.usage.cache_read_input_tokens // 0) | tostring)
     end
   ' "$tpath" 2>/dev/null || true)"
-  if [ -n "$parsed" ]; then
-    tokens="${parsed%% *}"
-    model="${parsed#* }"
-    if [ -z "$window" ] && [[ "$model" == *"[1m]"* || "$model" == *"1m"* ]]; then
-      window=1000000
-    fi
-  fi
+  [ -n "$parsed" ] && tokens="$parsed"
 fi
-
-[ -n "$window" ] || window=200000
-(( window > 0 )) || permitir
 
 # Fallback / Antigravity: estima tokens por tamanho em bytes (~4 chars/token)
 if ! [[ "$tokens" =~ ^[0-9]+$ ]] || (( tokens == 0 )); then

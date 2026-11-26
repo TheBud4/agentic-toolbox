@@ -22,7 +22,7 @@ Proibido chutar correção antes de provar a causa raiz e travar um teste que re
 4. **Teste Travado (RED):**
    - Crie branch `fix/<id>-<slug>`.
    - Escreva (ou acione `test-writer`) o teste mínimo que reproduz o bug e falha **exatamente** pelo erro investigado.
-   - Trave o arquivo em `.harness/locks/testes-travados`.
+   - Trave o arquivo: `.harness/bin/travar-testes.sh <id> <arquivo>`.
 5. **Corrigir e verificar:**
    - Aplique a menor correção cirúrgica na causa raiz.
    - Rode a suíte completa (`> .harness/logs/test.log 2>&1`) e reporte números reais.
