@@ -166,7 +166,7 @@ export function isForced(mode: RouteMode): mode is { force: RouteTier } {
   return typeof mode === 'object' && mode !== null
 }
 
-/** Nível que o Sonnet pediu: alvo exato configurado, depois família do modelo; só effort max/xhigh, sem model, é maximo. */
+/** Nível que o modelo principal pediu: alvo exato configurado, depois família do modelo; só effort max/xhigh, sem model, é maximo. */
 export function tierFromChoice(
   model: string | undefined,
   effort: string | undefined,
@@ -237,8 +237,8 @@ export function decide(input: DecideInput, classified: ClassTier | null, config:
   const reasons: string[] = []
   if (choice !== null) {
     tier = choice
-    source = 'sonnet'
-    reasons.push('sonnet')
+    source = 'principal'
+    reasons.push('principal')
   } else if (classified !== null) {
     tier = classified
     source = 'classificador'

@@ -26,12 +26,25 @@ export const fmtDuration = (ms: number): string => {
   return `${Math.floor(h / 24)}d${h % 24}h`
 }
 
-/** `claude-opus-5-5` → `Opus 5.5`, `claude-haiku-4-5-20251001` → `Haiku 4.5`, `opus` → `Opus`. */
+/** `claude-opus-5-5` → `Opus 5.5`, `claude-haiku-4-5-20251001` → `Haiku 4.5`, `opus` → `Opus`, `opus[1m]` → `Opus 1M`. */
 export const prettyModel = (id: string): string => {
   const m = /claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)/.exec(id)
-  if (!m || !m[1]) return /^[a-z]+$/.test(id) ? id.charAt(0).toUpperCase() + id.slice(1) : id
+  if (!m || !m[1]) {
+    const alias = /^([a-z]+)(\[1m\])?$/.exec(id)
+    if (!alias || !alias[1]) return id
+    return `${alias[1].charAt(0).toUpperCase()}${alias[1].slice(1)}${alias[2] ? ' 1M' : ''}`
+  }
   const name = m[1].charAt(0).toUpperCase() + m[1].slice(1)
   return `${name} ${m[2]}${m[3] ? `.${m[3]}` : ''}${id.includes('[1m]') ? ' 1M' : ''}`
+}
+
+/**
+ * Nome do modelo com " 1M" quando a janela do motor é de 1M. O ID que cada turno informa
+ * (`claude-opus-5-5`) não traz o sufixo `[1m]` dos settings: a janela do medidor é a fonte.
+ */
+export const modelLabel = (id: string, contextWindow: number | null): string => {
+  const name = prettyModel(id)
+  return contextWindow !== null && contextWindow >= 1_000_000 && !name.endsWith(' 1M') ? `${name} 1M` : name
 }
 
 /** Lê a saída de `git status --porcelain=v1 --branch`. */
@@ -236,7 +249,7 @@ export const register: Register = on => {
 
     const modelSeg = mi && (
       <Box key="model" columnGap={1}>
-        <Text color="cyan">◆ {prettyModel(mi.id)}</Text>
+        <Text color="cyan">◆ {modelLabel(mi.id, m?.contextWindow ?? null)}</Text>
         {mi.effort ? <Text dimColor>{mi.effort}</Text> : null}
       </Box>
     )

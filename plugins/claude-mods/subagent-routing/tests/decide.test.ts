@@ -44,7 +44,7 @@ describe('tierFromChoice', () => {
     expect(tierFromChoice(undefined, 'XHIGH', DEFAULT_CONFIG)).toBe('maximo')
     expect(tierFromChoice(undefined, 'medium', DEFAULT_CONFIG)).toBe(null)
     expect(needsClassifier({ ...BASE, effort: 'max' }, DEFAULT_CONFIG)).toBe(false)
-    expect(route({ effort: 'max' })).toMatchObject({ tier: 'maximo', source: 'sonnet' })
+    expect(route({ effort: 'max' })).toMatchObject({ tier: 'maximo', source: 'principal' })
   })
 
   test('modelo fora da tabela e ausente', () => {
@@ -80,14 +80,14 @@ describe('decide: fontes', () => {
     expect(route({ subagentType: 'fork', model: 'opus' })).toEqual({ kind: 'fork' })
   })
 
-  test('tag vence force e escolha do Sonnet', () => {
+  test('tag vence force e escolha do modelo principal', () => {
     expect(route({ turnTag: 'leve', mode: { force: 'pesado' }, model: 'opus' })).toEqual({
       kind: 'route', tier: 'leve', target: { model: 'haiku', effort: 'high' },
       source: 'tag', reasons: ['tag #leve'], isLimited: false,
     })
   })
 
-  test('force vence a escolha do Sonnet', () => {
+  test('force vence a escolha do modelo principal', () => {
     const d = route({ mode: { force: 'pesado' }, model: 'haiku' })
     expect(d).toEqual({
       kind: 'route', tier: 'pesado', target: { model: 'opus', effort: 'high' },
@@ -95,10 +95,10 @@ describe('decide: fontes', () => {
     })
   })
 
-  test('escolha do Sonnet', () => {
+  test('escolha do modelo principal', () => {
     expect(route({ subagentType: 'Explore', model: 'haiku' })).toEqual({
       kind: 'route', tier: 'leve', target: { model: 'haiku', effort: 'high' },
-      source: 'sonnet', reasons: ['sonnet'], isLimited: false,
+      source: 'principal', reasons: ['principal'], isLimited: false,
     })
   })
 
@@ -127,16 +127,16 @@ describe('decide: fontes', () => {
 })
 
 describe('decide: eco, boost e limites', () => {
-  test('eco desce a escolha do Sonnet', () => {
+  test('eco desce a escolha do modelo principal', () => {
     expect(route({ mode: 'eco', model: 'sonnet', subagentType: 'Explore' })).toMatchObject({
-      tier: 'leve', reasons: ['sonnet', 'eco'],
+      tier: 'leve', reasons: ['principal', 'eco'],
     })
   })
 
   test('limite de edição vem depois do eco', () => {
     expect(route({ mode: 'eco', model: 'sonnet', prompt: 'corrigir o bug no parser' })).toEqual({
       kind: 'route', tier: 'medio', target: { model: 'sonnet', effort: 'high' },
-      source: 'sonnet', reasons: ['sonnet', 'eco', 'limite: edita arquivos'], isLimited: true,
+      source: 'principal', reasons: ['principal', 'eco', 'limite: edita arquivos'], isLimited: true,
     })
   })
 
@@ -149,7 +149,7 @@ describe('decide: eco, boost e limites', () => {
   test('palavra pesada eleva a pesado', () => {
     expect(route({ model: 'sonnet', prompt: 'corrigir o deadlock no worker' })).toEqual({
       kind: 'route', tier: 'pesado', target: { model: 'opus', effort: 'high' },
-      source: 'sonnet', reasons: ['sonnet', 'limite: "deadlock"'], isLimited: true,
+      source: 'principal', reasons: ['principal', 'limite: "deadlock"'], isLimited: true,
     })
   })
 
@@ -168,7 +168,7 @@ describe('decide: eco, boost e limites', () => {
   test('palavra pesada em agente somente leitura sobe no máximo a medio', () => {
     expect(route({ subagentType: 'Explore', model: 'haiku', prompt: 'Find where the migration files live' })).toEqual({
       kind: 'route', tier: 'medio', target: { model: 'sonnet', effort: 'high' },
-      source: 'sonnet', reasons: ['sonnet', 'limite: "migration"'], isLimited: true,
+      source: 'principal', reasons: ['principal', 'limite: "migration"'], isLimited: true,
     })
     expect(route({ subagentType: 'Explore', model: 'opus', prompt: 'explain the architecture' })).toMatchObject({ tier: 'pesado', isLimited: false })
   })

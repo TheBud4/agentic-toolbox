@@ -3,7 +3,7 @@ export type RouteModel = 'haiku' | 'sonnet' | 'opus' | 'fable'
 export type RouteEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type RouteTarget = { model: RouteModel; effort: RouteEffort }
 export type RouteMode = null | 'eco' | 'boost' | { force: RouteTier }
-export type RouteSource = 'tag' | 'force' | 'sonnet' | 'classificador' | 'reserva'
+export type RouteSource = 'tag' | 'force' | 'principal' | 'classificador' | 'reserva'
 export type RouteStats = {
   porNivel: Record<RouteTier, number>
   porFonte: Record<RouteSource | 'limite', number>

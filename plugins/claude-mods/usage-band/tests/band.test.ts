@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { fmtDuration, forecastOf, parseGitStatus, prettyModel, warningsOf } from '../hooks/register'
+import { fmtDuration, forecastOf, modelLabel, parseGitStatus, prettyModel, warningsOf } from '../hooks/register'
 
 const NOW = Date.parse('2026-10-03T12:00:00Z')
 const HOUR = 3_600_000
@@ -9,6 +9,7 @@ const BAND = {
   component: 'AbovePrompt',
   props: {
     hasSurvey: false,
+    isCollapsed: false,
     isWorking: false,
     maxRows: 10,
     bodyColumns: 140,
@@ -25,6 +26,14 @@ test('formats durations and model names', async () => {
   expect(prettyModel('claude-haiku-4-5-20251001')).toBe('Haiku 4.5')
   expect(prettyModel('claude-sonnet-5-5[1m]')).toBe('Sonnet 5.5 1M')
   expect(prettyModel('opus')).toBe('Opus')
+  // O ID do turno não traz [1m]: a janela do medidor decide o selo, sem repetir.
+  expect(modelLabel('claude-opus-5-5', 1_000_000)).toBe('Opus 5.5 1M')
+  expect(modelLabel('claude-opus-5-5', 200_000)).toBe('Opus 5.5')
+  expect(modelLabel('claude-sonnet-5-5[1m]', 1_000_000)).toBe('Sonnet 5.5 1M')
+  expect(modelLabel('claude-opus-5-5', null)).toBe('Opus 5.5')
+  // Alias dos settings antes do primeiro turno: sem selo repetido.
+  expect(prettyModel('opus[1m]')).toBe('Opus 1M')
+  expect(modelLabel('opus[1m]', 1_000_000)).toBe('Opus 1M')
 })
 
 test('parses git status', async () => {

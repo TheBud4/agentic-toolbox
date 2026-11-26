@@ -106,7 +106,7 @@ export const register: Register = on => {
     await update($, turnTagAtom, () => tag)
     if (count > 1) $.ui.toast(`subagent-routing: várias tags; vale #${tag}`)
     return next({ ...e, text })
-  })
+  }).catch(($, e, next) => next(e))
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) await update($, turnTagAtom, () => null)

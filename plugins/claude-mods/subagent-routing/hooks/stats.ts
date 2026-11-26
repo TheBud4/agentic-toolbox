@@ -2,13 +2,13 @@ import type { LastRoute, RouteMode, RouteSource, RouteStats } from '../types'
 import { TIERS, isForced, type RouteDecision } from './tiers'
 
 export const SOURCES: readonly (RouteSource | 'limite')[] = [
-  'tag', 'force', 'sonnet', 'classificador', 'reserva', 'limite',
+  'tag', 'force', 'principal', 'classificador', 'reserva', 'limite',
 ]
 
 export function emptyStats(): RouteStats {
   return {
     porNivel: { leve: 0, medio: 0, pesado: 0, maximo: 0 },
-    porFonte: { tag: 0, force: 0, sonnet: 0, classificador: 0, reserva: 0, limite: 0 },
+    porFonte: { tag: 0, force: 0, principal: 0, classificador: 0, reserva: 0, limite: 0 },
     fork: 0,
     foraDaTabela: 0,
   }
@@ -30,6 +30,8 @@ export function coerceStats(raw: unknown): RouteStats {
   const porFonte = record(saved.porFonte)
   for (const tier of TIERS) stats.porNivel[tier] = count(porNivel[tier])
   for (const source of SOURCES) stats.porFonte[source] = count(porFonte[source])
+  // Até a 0.1.0 a escolha do modelo principal se chamava 'sonnet'.
+  stats.porFonte.principal += count(porFonte.sonnet)
   stats.fork = count(saved.fork)
   stats.foraDaTabela = count(saved.foraDaTabela)
   return stats

@@ -88,11 +88,12 @@ Entrada: o evento `tool.call` da ferramenta `Agent` (`e.subagent_type`,
 1. **Nível base** — primeira fonte presente:
    1. `turnTag` (tag do usuário no turno) → **final**, pula 2 e 3;
    2. modo `force:<nível>` da sessão → **final**, pula 2 e 3;
-   3. escolha do Sonnet, lida de `e.model`/`e.effort`:
+   3. escolha do modelo principal (fonte `principal`; até a 0.1.0 se chamava
+      `sonnet`, e as estatísticas antigas são somadas a ela), lida de `e.model`/`e.effort`:
       `haiku`→leve, `sonnet`→medio, `opus` com effort `max`/`xhigh`→maximo,
       outro `opus`→pesado; sem `model` mas com effort `max`/`xhigh`→maximo
       (pedido explícito de esforço máximo). Qualquer outro modelo (ex.: `fable`) → **fora da
-      tabela**: a chamada passa como o Sonnet pediu, sem 2 e 3, contada como
+      tabela**: a chamada passa como o modelo principal pediu, sem 2 e 3, contada como
       "fora da tabela";
    4. classificador Haiku (só quando `e.model` está ausente).
 2. **eco/boost** (só fontes 3 e 4): `eco` desce um nível (piso `leve`);

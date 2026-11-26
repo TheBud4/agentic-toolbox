@@ -57,7 +57,20 @@ test('spins on submit, pays the jackpot on answer, and /cassino mutes', async ($
 
 test('holds the jackpot while a subagent still works', async ($, on) => {
   const { clock, played, agents } = world(on)
-  agents.push({ id: 'a1', description: 'pesquisa', type: 'general-purpose', status: 'running' })
+  agents.push({
+    id: 'a1',
+    description: 'pesquisa',
+    type: 'general-purpose',
+    status: 'running',
+    kind: 'local_agent',
+    taskStatus: 'running',
+    label: 'pesquisa',
+    startTime: 0,
+    cwd: '/tmp',
+    tokenCount: 0,
+    tokenSamples: [],
+    hasRow: true,
+  })
 
   // O Claude dispara o subagente em segundo plano e fica ocioso: nada de jackpot.
   await $.turn.complete({ turnId: 't1', reason: 'answer', ...DONE })

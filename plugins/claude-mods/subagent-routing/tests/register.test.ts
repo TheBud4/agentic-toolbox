@@ -41,13 +41,13 @@ function routeCommand(args: string) {
 }
 
 describe('tool.call de Agent', () => {
-  test('Sonnet escolhe haiku para Explore: haiku/high e toast', async ($, on) => {
+  test('principal escolhe haiku para Explore: haiku/high e toast', async ($, on) => {
     mock.store(on)
     const seen = captureAgent(on)
     const toasts = captureToasts(on)
     await $.tool.call(agent({ subagent_type: 'Explore', description: 'achar token', model: 'haiku' }))
     expect(seen[0]).toMatchObject({ model: 'haiku', effort: 'high' })
-    expect(toasts).toContain('→ haiku/high · "achar token" · sonnet')
+    expect(toasts).toContain('→ haiku/high · "achar token" · principal')
   })
 
   test('palavra pesada eleva a opus/high', async ($, on) => {
@@ -234,7 +234,7 @@ describe('prompt.compose', () => {
 })
 
 describe('/route', () => {
-  test('eco rebaixa a escolha do Sonnet', async ($, on) => {
+  test('eco rebaixa a escolha do modelo principal', async ($, on) => {
     mock.store(on)
     const seen = captureAgent(on)
     const out = await $.command.run(routeCommand('eco'))

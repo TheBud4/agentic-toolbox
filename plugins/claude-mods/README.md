@@ -10,9 +10,21 @@ Mods (plugins de function hooks) do Claude Code.
 
 ## Instalar
 
+Escolha **um** dos dois jeitos. Usar os dois ao mesmo tempo carrega cada mod duas vezes.
+
+**Pelo marketplace** (uso normal):
+
 ```
 claude plugin marketplace add ~/www/agentic-toolbox/plugins/claude-mods
 claude plugin install subagent-routing@claude-mods   # ou usage-band@claude-mods, cassino@claude-mods
 ```
 
-O plugin é lido da própria pasta: depois de editar, rode `/reload-plugins` na sessão.
+Depois de editar um mod, rode `/reload-plugins` na sessão.
+
+**Por pasta, para desenvolver** (recarga automática ao salvar):
+
+```
+ln -sfn ~/www/agentic-toolbox/plugins/claude-mods/<mod> ~/.claude/mods/<mod>
+```
+
+e acrescente `~/.claude/mods/<mod>` à variável `CLAUDE_CODE_PLUGIN_DIRS` (separada por `:`) no `env` do `~/.claude/settings.json`. Se o repositório mudar de lugar, refaça os links: um link quebrado não dá erro, o mod só deixa de carregar.

@@ -15,7 +15,7 @@ import { DEFAULT_CONFIG, cloneConfig, type RouteDecision } from '../hooks/tiers'
 
 const ROUTED: RouteDecision = {
   kind: 'route', tier: 'pesado', target: { model: 'opus', effort: 'high' },
-  source: 'sonnet', reasons: ['sonnet', 'limite: "deadlock"'], isLimited: true,
+  source: 'principal', reasons: ['principal', 'limite: "deadlock"'], isLimited: true,
 }
 
 describe('policyText', () => {
@@ -40,7 +40,7 @@ describe('stats', () => {
     const before = emptyStats()
     const after = addToStats(before, ROUTED)
     expect(after.porNivel.pesado).toBe(1)
-    expect(after.porFonte.sonnet).toBe(1)
+    expect(after.porFonte.principal).toBe(1)
     expect(after.porFonte.limite).toBe(1)
     expect(before.porNivel.pesado).toBe(0)
   })
@@ -58,6 +58,13 @@ describe('stats', () => {
     })
   })
 
+  test('coerceStats soma a fonte antiga "sonnet" (até 0.1.0) em "principal"', () => {
+    const stats = coerceStats({ porFonte: { sonnet: 4, principal: 2, tag: 1 } })
+    expect(stats.porFonte.principal).toBe(6)
+    expect(stats.porFonte.tag).toBe(1)
+    expect(Object.keys(stats.porFonte)).not.toContain('sonnet')
+  })
+
   test('formatStats tem as linhas de nível e fonte', () => {
     const text = formatStats(addToStats(emptyStats(), ROUTED), emptyStats())
     expect(text).toContain('pesado')
@@ -68,7 +75,7 @@ describe('stats', () => {
 
 describe('textos', () => {
   test('toast de rota, fork e fora da tabela', () => {
-    expect(toastText(ROUTED, 'corrigir deadlock')).toBe('→ opus/high · "corrigir deadlock" · sonnet, limite: "deadlock"')
+    expect(toastText(ROUTED, 'corrigir deadlock')).toBe('→ opus/high · "corrigir deadlock" · principal, limite: "deadlock"')
     expect(toastText({ kind: 'fork' }, 'x')).toBe('fork · sem roteamento · "x"')
     expect(toastText({ kind: 'fora', model: 'fable' }, 'x')).toBe('fable · fora da tabela · "x"')
   })
@@ -79,7 +86,7 @@ describe('textos', () => {
 
   test('status', () => {
     const last = lastRouteOf(ROUTED, 'corrigir deadlock', undefined)
-    expect(last).toEqual({ model: 'opus', effort: 'high', tier: 'pesado', reason: 'sonnet, limite: "deadlock"', description: 'corrigir deadlock' })
+    expect(last).toEqual({ model: 'opus', effort: 'high', tier: 'pesado', reason: 'principal, limite: "deadlock"', description: 'corrigir deadlock' })
     expect(statusText(null, null)).toBe('rota: sem delegações')
     expect(statusText('eco', last)).toBe('rota: eco · última opus/high')
     expect(statusText({ force: 'pesado' }, null)).toBe('rota: force pesado · sem delegações')
