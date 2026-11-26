@@ -24,7 +24,6 @@ uso() { echo "uso: gemini-run --modelo <id> --modo escrita|leitura [--verificar 
 
 modelo=""; modo=""; verificar=""; raiz="$PWD"; escalar=""; revisao=0
 timeout_execucao=1200; timeout_total=3600
-# shellcheck disable=SC2034  # escalar: usada pela cadeia de escalonamento (Task 4)
 while (( $# > 0 )); do
   case "$1" in
     --modelo) modelo="${2:-}"; shift 2 ;;
@@ -94,8 +93,12 @@ montar_settings() { # <dir de trabalho> <pode escrever 0|1>
 
 # Roda o agy uma vez. Saída do agy em $saida_agy, stderr em $erro_agy, código em $codigo_agy.
 rodar_agy() { # <modelo> <dir de trabalho> <pode escrever 0|1> <prompt>
-  local m="$1" dir="$2" escreve="$3" prompt="$4" modo_agy settings
-  local -a bw=("$BWRAP" --ro-bind / / --dev /dev --proc /proc)
+  local m="$1" dir="$2" escreve="$3" prompt="$4" modo_agy settings limite
+  # Cada execução respeita o próprio teto e o que resta do teto da cadeia.
+  limite=$(( timeout_total - SECONDS ))
+  (( limite > timeout_execucao )) && limite=$timeout_execucao
+  (( limite < 1 )) && limite=1
+  local -a bw=("$BWRAP" --die-with-parent --ro-bind / / --dev /dev --proc /proc)
   mkdir -p "$HOME/.gemini"
   bw+=(--bind "$HOME/.gemini" "$HOME/.gemini")
   if [ "$escreve" = 1 ]; then
@@ -108,8 +111,8 @@ rodar_agy() { # <modelo> <dir de trabalho> <pode escrever 0|1> <prompt>
   local out err
   out="$(mktemp)"; err="$(mktemp)"
   set +e
-  timeout "$timeout_execucao" "${bw[@]}" "$AGY" --model "$m" --mode "$modo_agy" \
-    --output-format json --json-schema "$SCHEMA" --print-timeout "${timeout_execucao}s" \
+  timeout "$limite" "${bw[@]}" "$AGY" --model "$m" --mode "$modo_agy" \
+    --output-format json --json-schema "$SCHEMA" --print-timeout "${limite}s" \
     --settings "$settings" -p "$prompt" >"$out" 2>"$err"
   codigo_agy=$?
   set -e
@@ -243,29 +246,71 @@ prompt_escrita() {
     "Ao terminar, responda no schema pedido (status, resumo, arquivos, duvidas)." "" "Tarefa:" "$tarefa"
 }
 
+# Cadeia: o modelo pedido e depois os de --escalar. O primeiro tenta até 2 vezes (a 2ª recebe a
+# saída da falha e continua no mesmo worktree); os seguintes tentam 1 vez, partindo da base.
+# Cota, login, Gemini bloqueado ou falta de verificação encerram a cadeia na hora.
+executar_cadeia() {
+  local -a modelos=("$modelo")
+  local m tentativa max falha falha_anterior="" primeiro=1 estado_gemini
+  if [ -n "$escalar" ]; then
+    local -a extra
+    IFS=',' read -r -a extra <<<"$escalar"
+    for m in "${extra[@]}"; do
+      [ -n "$m" ] || continue
+      recusa="$(validar_modelo "$m")"
+      if [ -n "$recusa" ]; then motivo="$recusa"; escala=true; return; fi
+      modelos+=("$m")
+    done
+  fi
+  for m in "${modelos[@]}"; do
+    max=1; (( primeiro )) && max=2
+    if (( ! primeiro )); then
+      git -C "$worktree" reset -q --hard "$base"
+      git -C "$worktree" clean -fdq
+      falha_anterior=""
+    fi
+    primeiro=0
+    for (( tentativa = 1; tentativa <= max; tentativa++ )); do
+      if (( SECONDS >= timeout_total )); then
+        motivo="tempo total esgotado (${timeout_total}s)"; escala=true; return
+      fi
+      local prompt
+      prompt="$(prompt_escrita)"
+      [ -n "$falha_anterior" ] && prompt="$prompt"$'\n\n'"A tentativa anterior não passou na verificação. Saída:"$'\n'"$falha_anterior"$'\n'"Corrija a partir do estado atual do worktree."
+      rodar_agy "$m" "$worktree" 1 "$prompt"
+      falha="$(classificar_falha)"
+      case "$falha" in
+        cota) motivo="cota do Gemini esgotada"; escala=true; registrar_tentativa "$m" falhou; return ;;
+        login) motivo="agy sem login (rode agy e entre na conta)"; escala=true; registrar_tentativa "$m" falhou; return ;;
+        tempo) motivo="tempo esgotado na execução do agy"; falha_anterior="(o agy não terminou a tempo)"
+          registrar_tentativa "$m" falhou; continue ;;
+        outra) motivo="agy falhou (código $codigo_agy): $(tail -n 3 <<<"$erro_agy" | tr '\n' ' ')"
+          falha_anterior="$motivo"; registrar_tentativa "$m" falhou; continue ;;
+      esac
+      modelo="$m"
+      extrair_relato
+      medir_mudancas
+      estado_gemini="$(jq -r '.status // "concluido"' <<<"$relato" 2>/dev/null || echo concluido)"
+      if [ "$estado_gemini" = bloqueado ]; then
+        status=bloqueado; motivo="o Gemini parou: veja duvidas"; registrar_tentativa "$m" bloqueado; return
+      fi
+      if [ -z "$verificar" ]; then
+        status=sem_verificacao; motivo="sem comando de verificação: nada foi commitado; verifique antes de integrar"
+        registrar_tentativa "$m" sem_verificacao; return
+      fi
+      if verificar_no_worktree; then
+        git_wt commit -q --allow-empty -m "gemini: ${resumo:-tarefa concluída}"
+        commit="$(git -C "$worktree" rev-parse HEAD)"
+        status=concluido; motivo=""; escala=false; registrar_tentativa "$m" concluido; return
+      fi
+      motivo="verificação falhou"
+      falha_anterior="$(jq -r '.ultimas_linhas' <<<"$verificacao")"
+      registrar_tentativa "$m" falhou
+    done
+  done
+  escala=true
+}
+
 preparar_worktree
-rodar_agy "$modelo" "$worktree" 1 "$(prompt_escrita)"
-falha="$(classificar_falha)"
-case "$falha" in
-  ok)
-    extrair_relato
-    medir_mudancas
-    estado_gemini="$(jq -r '.status // "concluido"' <<<"$relato" 2>/dev/null || echo concluido)"
-    if [ "$estado_gemini" = bloqueado ]; then
-      status=bloqueado; motivo="o Gemini parou: veja duvidas"
-    elif [ -z "$verificar" ]; then
-      status=sem_verificacao; motivo="sem comando de verificação: nada foi commitado; verifique antes de integrar"
-    elif verificar_no_worktree; then
-      git_wt commit -q --allow-empty -m "gemini: ${resumo:-tarefa concluída}"
-      commit="$(git -C "$worktree" rev-parse HEAD)"
-      status=concluido
-    else
-      motivo="verificação falhou"; escala=true
-    fi ;;
-  cota) motivo="cota do Gemini esgotada"; escala=true ;;
-  login) motivo="agy sem login (rode agy e entre na conta)"; escala=true ;;
-  tempo) motivo="tempo esgotado (${timeout_execucao}s)"; escala=true ;;
-  *) motivo="agy falhou (código $codigo_agy): $(tail -n 3 <<<"$erro_agy" | tr '\n' ' ')"; escala=true ;;
-esac
-registrar_tentativa "$modelo" "$status"
+executar_cadeia
 terminar

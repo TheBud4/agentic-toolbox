@@ -131,5 +131,34 @@ OUT="$(FAKE_AGY_MODO=ok TAREFA="Aspas" roda --modelo gemini-4-hydrogen-high --mo
 assert_eq "verificar com aspas e pipe: exit 0" "0" "$(campo .verificacao.exit)"
 assert_eq "verificar com aspas e pipe: concluido" "concluido" "$(campo .status)"
 
+
+# 10. Escalonamento: 1º modelo até 2 tentativas, os seguintes 1; a 2ª recebe a falha
+OUT="$(FAKE_AGY_MODO=falha-verif TAREFA="Escalar um" roda --modelo gemini-4-hydrogen-high --modo escrita \
+  --verificar 'echo "ERRO-XYZ na linha 3"; false' --escalar gemini-4-neon-high)"
+LOG="$(cat "$FAKE_AGY_LOG")"
+assert_eq "cadeia: tentativas" '["gemini-4-hydrogen-high","gemini-4-hydrogen-high","gemini-4-neon-high"]' "$(jq -c '[.tentativas[].modelo]' <<<"$OUT")"
+assert_eq "cadeia: todas falharam" '["falhou","falhou","falhou"]' "$(jq -c '[.tentativas[].status]' <<<"$OUT")"
+assert_eq "cadeia: escala ao Claude" "true" "$(campo .escalar)"
+assert_eq "cadeia: sem commit" "null" "$(campo .commit)"
+assert_eq "cadeia: 3 chamadas ao agy" "3" "$(grep -c '^=== chamada' <<<"$LOG")"
+CHAMADA2="$(awk '/^=== chamada/{n++} n==2' <<<"$LOG")"
+assert_contains "cadeia: 2ª tentativa recebe a falha" "ERRO-XYZ na linha 3" "$CHAMADA2"
+CHAMADA2LS="$(grep '^ls:' <<<"$CHAMADA2")"
+assert_contains "cadeia: mesma tentativa reaproveita o worktree" "tentativa-" "$CHAMADA2LS"
+CHAMADA3LS="$(awk '/^=== chamada/{n++} n==3' <<<"$LOG" | grep '^ls:')"
+assert_not_contains "cadeia: troca de modelo parte do snapshot" "tentativa-" "$CHAMADA3LS"
+assert_contains "cadeia: neon na 3ª" "arg: gemini-4-neon-high" "$(awk '/^=== chamada/{n++} n==3' <<<"$LOG")"
+
+# 11. Timeouts
+INICIO=$SECONDS
+OUT="$(FAKE_AGY_MODO=dorme TAREFA="Dormir" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar true --timeout-execucao 2)"
+assert_eq "timeout por execução: falhou" "falhou" "$(campo .status)"
+assert_contains "timeout por execução: motivo" "tempo" "$(campo .motivo)"
+assert_eq "timeout por execução: escala" "true" "$(campo .escalar)"
+(( SECONDS - INICIO < 10 )) && ok || nok "timeout por execução: termina em menos de 10 s"
+OUT="$(FAKE_AGY_MODO=dorme TAREFA="Dormir total" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar true \
+  --timeout-execucao 2 --timeout-total 3 --escalar gemini-4-neon-high)"
+assert_eq "timeout da cadeia: para antes da 3ª" "2" "$(campo '.tentativas | length')"
+
 echo "Resultado: $pass/$((pass + fail)) testes passaram ($fail falhas)"
 (( fail == 0 ))
