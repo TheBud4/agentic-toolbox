@@ -77,6 +77,8 @@ tokenizar() {
 # Resolve um caminho relativo a um diretório base.
 resolver_dir() {
   local base="$1" alvo="$2"
+  # O ~ é literal: veio do texto do comando, sem expansão.
+  # shellcheck disable=SC2088
   case "$alvo" in
     "~"|"~/"*) alvo="$HOME${alvo#\~}" ;;
     /*) ;;

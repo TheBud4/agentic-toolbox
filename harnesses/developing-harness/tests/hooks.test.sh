@@ -158,17 +158,17 @@ out="$( "$BIN/guard-vocab.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"],
 assert_eq "guard-vocab: nunca bloqueia (AG)" "allow" "$(jq -r .decision <<<"$out")"
 assert_contains "guard-vocab: avisa em README (AG)" "guard-vocab:" "$(jq -r .reason <<<"$out")"
 
-# 8. guard-handoff.sh — avisa acima de 50 linhas (CC e AG)
+# 8. guard-orcamento.sh — handoff.md acima de 50 linhas (CC e AG)
 seq 1 55 > "$PROJ/.harness/handoff.md"
-out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard-handoff.sh" <<<"{\"tool_input\":{\"file_path\":\"$PROJ/.harness/handoff.md\"}}" )"
-assert_contains "guard-handoff: avisa o modelo acima de 50 linhas (CC)" "guard-handoff:" "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out")"
+out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard-orcamento.sh" <<<"{\"tool_input\":{\"file_path\":\"$PROJ/.harness/handoff.md\"}}" )"
+assert_contains "guard-orcamento: avisa o modelo acima de 50 linhas (CC)" "guard-orcamento: .harness/handoff.md" "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out")"
 
-out="$( "$BIN/guard-handoff.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"]}" )"
-assert_contains "guard-handoff: injeta aviso ephemeral (AG)" "guard-handoff:" "$(jq -r '.injectSteps[0].ephemeralMessage // empty' <<<"$out")"
+out="$( "$BIN/guard-orcamento.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"]}" )"
+assert_contains "guard-orcamento: injeta aviso ephemeral (AG)" "guard-orcamento: .harness/handoff.md" "$(jq -r '.injectSteps[0].ephemeralMessage // empty' <<<"$out")"
 
 # Segunda chamada sem mudar o arquivo não repete aviso no AG
-out="$( "$BIN/guard-handoff.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"]}" )"
-assert_eq "guard-handoff: não repete aviso no mesmo mtime (AG)" "{}" "$out"
+out="$( "$BIN/guard-orcamento.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"]}" )"
+assert_eq "guard-orcamento: não repete aviso no mesmo mtime (AG)" "{}" "$out"
 
 # 9. check-secrets.sh — limpa placeholders, pega segredos sem vazar o valor
 cat > "$TMP/clean.md" <<'EOF'
@@ -203,24 +203,24 @@ assert_contains "carregar: injeta testes travados (CC)" "tests/auth_test.go" "$o
 out="$( "$BIN/carregar.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"]}" )"
 assert_contains "carregar: injeta memory.md e SECURITY.md (AG)" "### SECURITY.md" "$(jq -r '.injectSteps[0].systemMessage.systemMessage' <<<"$out")"
 
-# 11. check-context.sh — abaixo de 70% libera; >=70% bloqueia 1x; >=85% bloqueia 1x; AG estima por bytes
+# 11. check-context.sh — abaixo de 40% libera; >=40% bloqueia 1x; >=55% bloqueia 1x; AG estima por bytes
 T_CC="$TMP/cc.jsonl"
-echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":100000,"cache_creation_input_tokens":0,"cache_read_input_tokens":20000}}}' > "$T_CC"
+echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":40000,"cache_creation_input_tokens":0,"cache_read_input_tokens":20000}}}' > "$T_CC"
 out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"s1\",\"transcript_path\":\"$T_CC\"}" )"
-assert_eq "check-context: 60% permite parar (CC)" "" "$out"
+assert_eq "check-context: 30% permite parar (CC)" "" "$out"
 
-echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":144000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' >> "$T_CC"
+echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":88000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' >> "$T_CC"
 out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"s1\",\"transcript_path\":\"$T_CC\"}" )"
-assert_eq "check-context: 72% força handoff (CC)" "block" "$(jq -r .decision <<<"$out")"
+assert_eq "check-context: 44% força handoff (CC)" "block" "$(jq -r .decision <<<"$out")"
 
-# Anti-loop: segunda vez aos 72% libera
+# Anti-loop: segunda vez aos 44% libera
 out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"s1\",\"transcript_path\":\"$T_CC\"}" )"
-assert_eq "check-context: anti-loop após 70% (CC)" "" "$out"
+assert_eq "check-context: anti-loop após 40% (CC)" "" "$out"
 
-# Sobe para 88%: alerta crítico 1x
-echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":176000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' >> "$T_CC"
+# Sobe para 58%: alerta crítico 1x
+echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":116000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' >> "$T_CC"
 out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"s1\",\"transcript_path\":\"$T_CC\"}" )"
-assert_eq "check-context: 88% dispara alerta crítico (CC)" "block" "$(jq -r .decision <<<"$out")"
+assert_eq "check-context: 58% dispara alerta crítico (CC)" "block" "$(jq -r .decision <<<"$out")"
 
 # Antigravity: estima por bytes (75% de janela de 4000 tokens = 12000 bytes)
 T_AG="$TMP/transcript.jsonl"
@@ -494,10 +494,8 @@ touch "$GH/.harness/locks/main-liberado"
 gh_run "git-hooks: agente faz squash na main com main-liberado" 0 env HARNESS_AGENT=1 bash -c 'git merge -q --squash feat/a; git commit -q --allow-empty -m squash'
 rm "$GH/.harness/locks/main-liberado"
 
-# check-context.sh é o mesmo script nos dois harnesses; só o cabeçalho e as mensagens mudam.
-LH_BIN="$HARNESS_DIR/../learning-harness/template/.harness/bin"
-filtra() { grep -vE '^# Stop:|forcar_salvamento "Contexto' "$1"; }
-if diff <(filtra "$BIN/check-context.sh") <(filtra "$LH_BIN/check-context.sh") >/dev/null; then ok; else nok "check-context.sh divergiu entre developing e learning (fora as mensagens)"; fi
+# Scripts compartilhados: as cópias dos templates batem com harnesses/_shared/bin/
+"$HARNESS_DIR/../../scripts/sync-shared.sh" --check && ok || nok "cópias de harnesses/_shared/bin/ divergiram (rode scripts/sync-shared.sh)"
 
 echo "Resultado: $pass/$((pass + fail)) testes passaram ($fail falhas)"
 (( fail == 0 ))

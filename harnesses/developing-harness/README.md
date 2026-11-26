@@ -1,7 +1,7 @@
 # 🛠️ Developing Harness
 
 > **Harness de desenvolvimento com IA (Claude Code e Antigravity).**  
-> Escrita enxuta (80% ASD-STE100), pipeline em 6 fases, Teste Travado estilo Karpathy, guardrails reais por hook e `/clear` seguro aos ~70% do contexto.
+> Escrita enxuta (80% ASD-STE100), pipeline em 6 fases, Teste Travado estilo Karpathy, guardrails reais por hook e `/clear` seguro aos ~40% do contexto.
 
 ---
 
@@ -11,7 +11,7 @@
 - **80% ASD-STE100:** frases curtas, voz ativa, condição antes da ação, listas/tabelas e zero filler — no chat, docs, ADRs, issues e PRs. Idioma configurável por projeto.
 - **Karpathy + rigor de engenharia:** pensar antes de codar, simplicidade primeiro, mudanças cirúrgicas, Teste Travado (read-only), Circuit Breaker de 3 falhas e debugging sistemático.
 - **Segurança no topo:** `SECURITY.md > issue/spec > AGENTS.md > projeto.md > docs/`.
-- **Sem compactação:** rode até ~70% do contexto, salve o handoff derivado do repo e dê `/clear`.
+- **Sem compactação:** rode até ~40% do contexto, salve o handoff derivado do repo e dê `/clear`.
 - **GitHub opcional:** funciona com GitHub (Issues/Epics/Projects/PRs) ou 100% local (`.harness/plan.md`).
 
 ---
@@ -45,10 +45,10 @@ Mesmo script para Claude Code e Antigravity (`--antigravity`).
 | `git-hooks/` | `core.hooksPath` | `reference-transaction`, `commit-msg` e `pre-push` repetem as travas de `main` (local e no remoto) e `Co-Authored-By` dentro do git, onde nenhuma forma de invocação escapa. Valem só com `HARNESS_AGENT=1` (definido no `.claude/settings.json` para o agente); o seu terminal não é afetado. |
 | `travar-testes.sh` / `check-locks.sh` | CLI (`test-writer` / `reviewer`) | Trava os testes de uma tarefa com hash (`.harness/locks/testes-travados.d/<id>`) e confere depois se algum mudou, por qualquer meio. |
 | `guard-vocab.sh` | `PreToolUse` | Avisa se vocabulário de processo (`spec N`, `CA-NN`, `RF-NN`) vazar para produção, README ou docs públicas. |
-| `guard-handoff.sh` | `PostToolUse` (CC) / `PostInvocation` (AG) | Avisa se `.harness/handoff.md` ultrapassar 50 linhas (alvo: 25). |
+| `guard-orcamento.sh` | `PostToolUse` (CC) / `PostInvocation` (AG) | Avisa se `.harness/handoff.md` ultrapassar 50 linhas (alvo: 25). |
 | `check-secrets.sh` | CLI (usado por `publisher`/`implementer`/`reviewer`) | Detecta chaves PEM, tokens/JWT, segredos atribuídos e e-mails reais sem imprimir o valor no stderr. |
 | `carregar.sh` | `SessionStart` | Injeta `state.json`, `handoff.md`, `~/.harness/perfil.md` (se existir) e as travas de teste ativas (no AG também injeta `memory.md` e `SECURITY.md`). |
-| `check-context.sh` | `Stop` | Aos **70%** força 1 turno final para salvar handoff + avisar `/clear` (anti-loop); segundo alerta crítico aos **85%**. Exato no CC (janela de 1M quando o `model` dos settings tem `[1m]`); estimado por bytes no AG. |
+| `check-context.sh` | `Stop` | Aos **40%** força 1 turno final para salvar handoff + avisar `/clear` (anti-loop); segundo alerta crítico aos **55%**. Exato no CC (janela de 1M quando o `model` dos settings tem `[1m]`); estimado por bytes no AG. |
 
 ---
 
@@ -135,4 +135,7 @@ template/
 ```bash
 ./harnesses/developing-harness/tests/hooks.test.sh
 ./harnesses/developing-harness/tests/check-secrets.test.sh
+scripts/test-all.sh   # tudo do repositório
 ```
+
+`check-context.sh`, `carregar.sh` e `guard-orcamento.sh` são comuns aos dois harnesses: a fonte fica em `harnesses/_shared/bin/` e `scripts/sync-shared.sh` copia para o template.

@@ -68,14 +68,14 @@ Resumo. As regras completas estão em [`template/AGENTS.md`](template/AGENTS.md)
 
 ---
 
-## 🧠 4. Memória: `/clear` seguro aos ~70%
+## 🧠 4. Memória: `/clear` seguro aos ~40%
 
-Sem compactação: trabalhe até ~70% do contexto, salve e rode `/clear` (ou abra nova conversa).
+Sem compactação: trabalhe até ~40% do contexto, salve e rode `/clear` (ou abra nova conversa).
 
 - **O que sobrevive:** `state.json` (onde estamos), `session.md` (o passo atual: degrau, tentativas, dicas, fontes lidas, hipótese, próxima ação), `plan.md` e `memory.md` (inclui `## Armadilhas`).
 - O agente atualiza esses arquivos **continuamente**, sem esperar pedido; saídas longas de compilação/testes vão para `.harness/logs/verify.log`.
-- **Salvamento automático aos 70%** pelo hook `Stop` (`check-context.sh`): força 1 turno final para atualizar `state.json` e `session.md` e avisa `/clear` (alerta crítico aos 85%). Exato no Claude Code (janela de 1M quando o `model` dos settings tem `[1m]`; o campo `Teto de contexto` do `projeto.md` em `auto` usa isso, ou um número fixa a janela); estimado por bytes no Antigravity.
-- **Orçamento de `session.md`:** `guard-session.sh` avisa se `session.md` passar de 30 linhas (alvo: 15).
+- **Salvamento automático aos 40%** pelo hook `Stop` (`check-context.sh`): força 1 turno final para atualizar `state.json` e `session.md` e avisa `/clear` (alerta crítico aos 55%). Exato no Claude Code (janela de 1M quando o `model` dos settings tem `[1m]`; o campo `Teto de contexto` do `projeto.md` em `auto` usa isso, ou um número fixa a janela); estimado por bytes no Antigravity.
+- **Orçamento de `session.md`:** `guard-orcamento.sh` avisa se `session.md` passar de 30 linhas (alvo: 15).
 - **Recarga automática** pelo hook `SessionStart` (`carregar.sh`): ao abrir e após `/clear`, injetando também `~/.harness/perfil.md` (se existir).
 - A primeira resposta mostra `Carreguei: …` para você conferir.
 - **Teste de aceitação:** trabalhar um pouco, `salvar`, `/clear`, "onde estamos?". A resposta tem que bater.
@@ -107,7 +107,7 @@ seu-projeto/
 │   └── skills/start/        # Skill /start de onboarding (fonte única)
 └── .harness/
     ├── .gitignore           # Ignora state.json, session.md, logs/, locks/ e legado/
-    ├── bin/                 # guard.sh, guard-session.sh, check-context.sh, carregar.sh
+    ├── bin/                 # guard.sh, guard-orcamento.sh, check-context.sh, carregar.sh
     ├── livre.txt            # Caminhos que o agente pode escrever
     ├── locks/               # Só seu: o arquivo de resgate fica aqui
     ├── logs/                # Saídas redirecionadas de build/teste e marcadores de contexto
@@ -165,7 +165,7 @@ Edite o perfil com o que você domina, o que está aprendendo e como prefere apr
 4. **Travou:** cole o erro, ou digite `dica` (sobe 1 degrau) ou `travei` (sobe 2). Cada resposta traz o trecho da documentação; abra o link quando quiser conferir.
 5. **Terminou o passo:** avise ("pronto", "terminei"). O agente roda a verificação do `state.json`, faz o review de 3 linhas e avança o plano.
 6. **Ideia paralela:** `anota: <ideia>` guarda no `plan.md` sem desviar do passo.
-7. **Contexto cheio** (perto de 70%): `salvar`, depois `/clear`. A sessão nova recarrega sozinha.
+7. **Contexto cheio** (perto de 40%): `salvar`, depois `/clear`. A sessão nova recarrega sozinha.
 8. **Parar por hoje:** `salvar` (ou "vou parar", "tchau") e feche. Na próxima vez, o passo 1 retoma de onde parou.
 
 **Resgate** (quando você quer que o agente escreva o código):
@@ -189,21 +189,14 @@ Vale por 10 minutos. Cada arquivo que o agente escrever vira uma linha em `.harn
 
 - **Lê sozinho:** `AGENTS.md`, `.agents/rules/projeto.md`, `.agents/skills/` e `.agents/hooks.json`. O `CLAUDE.md` é ignorado; por isso `carregar.sh --antigravity` também injeta `memory.md` e `~/.harness/perfil.md`.
 - **Hooks:** `.agents/hooks.json` executa com CWD em `.agents/`, por isso chama `../.harness/bin/*.sh --antigravity` e cobre tanto Antigravity 2.0 (`write_file`, `edit_file`, `Path`) quanto IDE (`write_to_file`, `replace_file_content`, `TargetFile`).
-- **Limpar o contexto:** abra uma conversa nova quando `check-context.sh` sinalizar ~70% (estimado por bytes contra `Teto de contexto` em `projeto.md`). O hook `SessionStart` recarrega o estado na conversa nova.
+- **Limpar o contexto:** abra uma conversa nova quando `check-context.sh` sinalizar ~40% (estimado por bytes contra `Teto de contexto` em `projeto.md`). O hook `SessionStart` recarrega o estado na conversa nova.
 - **Resgate:** `touch .harness/locks/resgate` no terminal integrado.
 
 ---
 
 ## 📚 9. Lições de projetos anteriores
 
-As regras vieram da prática nos projetos abaixo; a tabela é para você preencher.
-
-| Projeto | O que funcionou | O que falhou |
-| :--- | :--- | :--- |
-| `FluxLang` | (preencher) | (preencher) |
-| `minecraft-clone` | (preencher) | (preencher) |
-| `golang/learning` | (preencher) | (preencher) |
-| `biblioteca-backend` | (preencher) | (preencher) |
+As regras vieram da prática em `FluxLang`, `minecraft-clone`, `golang/learning` e `biblioteca-backend`. Registre aqui o que funcionou e o que falhou em cada um quando quiser revisar as regras.
 
 ---
 

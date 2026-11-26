@@ -220,5 +220,25 @@ set -e
 assert_eq "FN: valor real depois do rótulo é detectado" "1" "$rc"
 assert_not_contains "FN: valor real depois do rótulo não vaza" "hunter2realvalue" "$err"
 
+# Atribuição em Go (:=) e URL ssh://git@host/
+printf '%s\n' 'apiKey := "REALSECRETVALUE123"' > "$TMP/go.txt"
+set +e
+err="$("$SCRIPT" "$TMP/go.txt" 2>&1)"; rc=$?
+set -e
+assert_eq "FN: atribuição Go com := é detectada" "1" "$rc"
+assert_not_contains "FN: atribuição Go não vaza o valor" "REALSECRETVALUE123" "$err"
+
+printf '%s\n' 'token := os.Getenv("API_TOKEN")' > "$TMP/go-env.txt"
+set +e
+"$SCRIPT" "$TMP/go-env.txt" >/dev/null 2>&1; rc=$?
+set -e
+assert_eq "FP: := com os.Getenv passa" "0" "$rc"
+
+printf '%s\n' 'git clone ssh://git@github.com/org/repo.git' > "$TMP/ssh-url.txt"
+set +e
+"$SCRIPT" "$TMP/ssh-url.txt" >/dev/null 2>&1; rc=$?
+set -e
+assert_eq "FP: ssh://git@host/ não conta como e-mail" "0" "$rc"
+
 echo "Resultado: $pass/$((pass + fail)) testes passaram ($fail falhas)"
 (( fail == 0 ))

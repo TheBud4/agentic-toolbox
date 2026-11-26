@@ -21,7 +21,7 @@
       {
         "matcher": "Edit|Write|MultiEdit",
         "hooks": [
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.harness/bin/guard-session.sh" }
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.harness/bin/guard-orcamento.sh" }
         ]
       }
     ],

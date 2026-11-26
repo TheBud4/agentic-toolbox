@@ -15,9 +15,9 @@
       }
     ]
   },
-  "learning-harness-sessao": {
+  "learning-harness-orcamento": {
     "PostInvocation": [
-      { "type": "command", "command": "../.harness/bin/guard-session.sh --antigravity", "timeout": 10 }
+      { "type": "command", "command": "../.harness/bin/guard-orcamento.sh --antigravity", "timeout": 10 }
     ]
   },
   "learning-harness-recarga": {

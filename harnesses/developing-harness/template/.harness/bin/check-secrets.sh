@@ -9,7 +9,7 @@ achados=0
 # Padrões por categoria (ERE). Prefixos de token exigem início ou caractere fora de [A-Za-z0-9_-].
 RE_PRIVATE_KEY='-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'
 RE_TOKEN='(^|[^A-Za-z0-9_-])(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|(sk|rk)_(live|test)_[0-9A-Za-z]{16,}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[0-9A-Za-z_-]{10,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})'
-RE_ASSIGN='(password|senha|secret|token|api[_-]?key|signing[_-]?key)([_-][a-z0-9_-]+)?"?[[:space:]]*(=|:[[:space:]])[[:space:]]*["'\''`]?[^[:space:]"'\''`]{8,}'
+RE_ASSIGN='(password|senha|secret|token|api[_-]?key|signing[_-]?key)([_-][a-z0-9_-]+)?"?[[:space:]]*(:=|=|:[[:space:]])[[:space:]]*["'\''`]?[^[:space:]"'\''`]{8,}'
 RE_EMAIL='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}:?'
 
 # Descarta apenas o valor casado quando for placeholder ou referência de ambiente.
@@ -31,8 +31,8 @@ varrer_categoria() {
 
     case "$cat" in
       email_pii)
-        # SSH git (git@<host>:) não é e-mail
-        if grep -qiE -- '^git@[^:]+:$' <<<"$val"; then
+        # Usuário git@ (git@host:org/repo, ssh://git@host/org/repo) não é e-mail de pessoa
+        if grep -qiE -- '^git@' <<<"$val"; then
           continue
         fi
         ;;
@@ -60,6 +60,7 @@ varrer_atribuicoes() {
     while m="$(grep -oiE -- "$RE_ASSIGN" <<<"$resto" | head -n 1)" && [ -n "$m" ]; do
       chave="$(grep -oiE -- '^(password|senha|secret|token|api[_-]?key|signing[_-]?key)' <<<"$m")"
       rhs="${m#*[=:]}"
+      rhs="${rhs#=}"  # := (Go)
       rhs="${rhs#"${rhs%%[![:space:]]*}"}"
       case "$rhs" in \"*|\'*|\`*) rhs="${rhs#?}" ;; esac
       if grep -qE -- "$RE_REF" <<<"$rhs" ||

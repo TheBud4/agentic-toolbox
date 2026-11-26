@@ -19,7 +19,7 @@
       "template": "harnesses/developing-harness/template",
       "ferramentas": ["claude-code", "antigravity"],
       "instalacao": "copy-template",
-      "descricao": "Harness de desenvolvimento com IA: escrita 80% ASD-STE100, pipeline em 6 fases, Teste Travado, guardrails por hook e /clear aos 70%."
+      "descricao": "Harness de desenvolvimento com IA: escrita 80% ASD-STE100, pipeline em 6 fases, Teste Travado, guardrails por hook e /clear aos 40%."
     },
     {
       "id": "claude-mods",

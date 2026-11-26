@@ -134,16 +134,16 @@ assert_eq "guard: resgate ativo libera escrita" "0" "$rc"
 assert_contains "guard: registra dívida em dividas.md" "- [ ] main.cpp " "$(cat "$PROJ/.harness/dividas.md")"
 rm -f "$PROJ/.harness/locks/resgate"
 
-# 5. guard-session.sh — avisa acima de 30 linhas (CC e AG)
+# 5. guard-orcamento.sh — session.md acima de 30 linhas (CC e AG)
 seq 1 35 > "$PROJ/.harness/session.md"
-out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard-session.sh" <<<"{\"tool_input\":{\"file_path\":\"$PROJ/.harness/session.md\"}}" )"
-assert_contains "guard-session: avisa o modelo acima de 30 linhas (CC)" "guard-session:" "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out")"
+out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard-orcamento.sh" <<<"{\"tool_input\":{\"file_path\":\"$PROJ/.harness/session.md\"}}" )"
+assert_contains "guard-orcamento: avisa o modelo acima de 30 linhas (CC)" "guard-orcamento: .harness/session.md" "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out")"
 
-out="$( "$BIN/guard-session.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"]}" )"
-assert_contains "guard-session: injeta aviso ephemeral (AG)" "guard-session:" "$(jq -r '.injectSteps[0].ephemeralMessage // empty' <<<"$out")"
+out="$( "$BIN/guard-orcamento.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"]}" )"
+assert_contains "guard-orcamento: injeta aviso ephemeral (AG)" "guard-orcamento: .harness/session.md" "$(jq -r '.injectSteps[0].ephemeralMessage // empty' <<<"$out")"
 
-out="$( "$BIN/guard-session.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"]}" )"
-assert_eq "guard-session: não repete no mesmo mtime (AG)" "{}" "$out"
+out="$( "$BIN/guard-orcamento.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"]}" )"
+assert_eq "guard-orcamento: não repete no mesmo mtime (AG)" "{}" "$out"
 
 # 6. carregar.sh — injeta state, session, dívidas (CC e AG) + memory no AG
 out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/carregar.sh" )"
@@ -153,22 +153,22 @@ assert_contains "carregar: injeta dívidas pendentes (CC)" "main.cpp" "$out"
 out="$( "$BIN/carregar.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"]}" )"
 assert_contains "carregar: injeta memory.md (AG)" "### memory.md" "$(jq -r '.injectSteps[0].systemMessage.systemMessage' <<<"$out")"
 
-# 7. check-context.sh — 70% auto-salva, anti-loop, 85% alerta crítico, AG estima por bytes
+# 7. check-context.sh — 40% auto-salva, anti-loop, 55% alerta crítico, AG estima por bytes
 T_CC="$TMP/cc.jsonl"
-echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":100000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' > "$T_CC"
+echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":60000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' > "$T_CC"
 out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"l1\",\"transcript_path\":\"$T_CC\"}" )"
-assert_eq "check-context: 50% permite parar (CC)" "" "$out"
+assert_eq "check-context: 30% permite parar (CC)" "" "$out"
 
-echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":144000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' >> "$T_CC"
+echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":88000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' >> "$T_CC"
 out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"l1\",\"transcript_path\":\"$T_CC\"}" )"
-assert_eq "check-context: 72% força salvamento (CC)" "block" "$(jq -r .decision <<<"$out")"
+assert_eq "check-context: 44% força salvamento (CC)" "block" "$(jq -r .decision <<<"$out")"
 
 out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"l1\",\"transcript_path\":\"$T_CC\"}" )"
-assert_eq "check-context: anti-loop após 70% (CC)" "" "$out"
+assert_eq "check-context: anti-loop após 40% (CC)" "" "$out"
 
-echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":176000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' >> "$T_CC"
+echo '{"message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":116000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' >> "$T_CC"
 out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"l1\",\"transcript_path\":\"$T_CC\"}" )"
-assert_eq "check-context: 88% dispara alerta crítico (CC)" "block" "$(jq -r .decision <<<"$out")"
+assert_eq "check-context: 58% dispara alerta crítico (CC)" "block" "$(jq -r .decision <<<"$out")"
 
 T_AG="$TMP/transcript.jsonl"
 head -c 12000 /dev/zero | tr '\0' 'a' > "$T_AG"

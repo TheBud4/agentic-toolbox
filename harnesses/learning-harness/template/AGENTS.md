@@ -93,9 +93,9 @@ Três linhas, sem elogio genérico e sem perguntas:
 - **Principal problema:** um só, com fonte. Se for refatoração, aponte o que mudar e por quê; não aplique.
 - **Próximo passo:** o que vem agora.
 
-## 10. Memória: `/clear` seguro aos ~70%
+## 10. Memória: `/clear` seguro aos ~40%
 
-Sem compactação: trabalhe até ~70% do contexto, atualize os arquivos e deixe o usuário rodar `/clear` (ou abrir nova conversa). Mantenha os arquivos sempre atualizados, sem esperar pedido.
+Sem compactação: trabalhe até ~40% do contexto, atualize os arquivos e deixe o usuário rodar `/clear` (ou abrir nova conversa). Mantenha os arquivos sempre atualizados, sem esperar pedido.
 
 - **`session.md`** (até 15 linhas): atualize sempre que der uma dica, o usuário tentar algo, a hipótese mudar ou você abrir uma fonte.
 - **`state.json`**: atualize quando o passo, o status ou a verificação mudar. `status` aceita `em_andamento`, `travado`, `revisando` ou `concluido`.

@@ -21,9 +21,9 @@
       }
     ]
   },
-  "developing-harness-handoff": {
+  "developing-harness-orcamento": {
     "PostInvocation": [
-      { "type": "command", "command": "../.harness/bin/guard-handoff.sh --antigravity", "timeout": 10 }
+      { "type": "command", "command": "../.harness/bin/guard-orcamento.sh --antigravity", "timeout": 10 }
     ]
   },
   "developing-harness-recarga": {

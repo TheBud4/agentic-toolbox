@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# Stop: monitora uso de contexto e força 1 turno final para salvar state.json e session.md aos 70% (alerta crítico aos 85%).
+# Stop: monitora o uso de contexto. Ao passar de SALVAR_EM força 1 turno final para salvar o
+# estado e avisar /clear; ao passar de CRITICO_EM, um segundo alerta. Cada um uma vez por sessão.
 #   Claude Code: check-context.sh                (tokens exatos do transcript; bloqueia com {"decision":"block"})
 #   Antigravity: check-context.sh --antigravity  (estimado por bytes do transcript; continua com {"decision":"continue"})
+# Serve aos dois harnesses: com .harness/handoff.md é o developing; senão, o learning.
+# Fonte única em harnesses/_shared/bin/; os templates recebem cópias (scripts/sync-shared.sh).
 set -euo pipefail
+
+SALVAR_EM=40
+CRITICO_EM=55
 
 ag=0; [ "${1:-}" = "--antigravity" ] && ag=1
 
@@ -91,23 +97,33 @@ if ! [[ "$tokens" =~ ^[0-9]+$ ]] || (( tokens == 0 )); then
 fi
 
 pct=$(( tokens * 100 / window ))
-(( pct < 70 )) && permitir
+(( pct < SALVAR_EM )) && permitir
 
 safe_id="$(printf '%s' "${sid:-default}" | tr -cd 'A-Za-z0-9._-')"
 [ -n "$safe_id" ] || safe_id="default"
 logs_dir="$root/.harness/logs"
 mkdir -p "$logs_dir"
-m70="$logs_dir/.ctx-${safe_id}-70"
-m85="$logs_dir/.ctx-${safe_id}-85"
+# Marcadores de sessões antigas não servem mais para nada.
+find "$logs_dir" -maxdepth 1 -name '.ctx-*' -mtime +7 -delete 2>/dev/null || true
+m_salvar="$logs_dir/.ctx-${safe_id}-salvar"
+m_critico="$logs_dir/.ctx-${safe_id}-critico"
 
-if (( pct >= 85 )) && [ ! -f "$m85" ]; then
-  touch "$m70" "$m85"
-  forcar_salvamento "Contexto crítico (~${pct}%). Atualize .harness/state.json e .harness/session.md (≤ 15 linhas) agora e avise o aluno para rodar /clear (ou abrir nova conversa) imediatamente."
+if [ -f "$root/.harness/handoff.md" ]; then
+  o_que="Atualize .harness/handoff.md (≤ 25 linhas, derivado de comandos reais do repo) e .harness/state.json agora"
+  quem="o usuário"
+else
+  o_que="Atualize .harness/state.json e .harness/session.md (≤ 15 linhas) agora"
+  quem="o aluno"
 fi
 
-if (( pct >= 70 )) && [ ! -f "$m70" ]; then
-  touch "$m70"
-  forcar_salvamento "Contexto em ~${pct}% (atingiu 70%). Atualize .harness/state.json e .harness/session.md (≤ 15 linhas) agora e avise o aluno que está pronto para /clear."
+if (( pct >= CRITICO_EM )) && [ ! -f "$m_critico" ]; then
+  touch "$m_salvar" "$m_critico"
+  forcar_salvamento "Contexto crítico (~${pct}%). $o_que e avise $quem para rodar /clear (ou abrir nova conversa) imediatamente."
+fi
+
+if (( pct >= SALVAR_EM )) && [ ! -f "$m_salvar" ]; then
+  touch "$m_salvar"
+  forcar_salvamento "Contexto em ~${pct}% (passou de ${SALVAR_EM}%). $o_que e avise $quem que está pronto para /clear."
 fi
 
 permitir

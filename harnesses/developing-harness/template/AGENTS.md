@@ -66,9 +66,9 @@ Vale para chat, docs, ADRs, issues, PRs e comentários de código.
 - **Higiene Git:** `git add` sempre seletivo (nunca `-A`, `--all`, `-u`, `.`, `:/` nem `commit -a`); sem trailer `Co-Authored-By`; apague branch só com `git branch -d` (`-D` só a pedido).
 - **Entrega:** PR enxuto (`Closes #N`, template `.harness/templates/pr.md`) + Squash & Merge aprovado pelo usuário. Sem GitHub, use `.harness/plan.md` e squash-merge local na `main` depois que o usuário criar `main-liberado`.
 
-## 7. Memória e `/clear` aos ~70%
+## 7. Memória e `/clear` aos ~40%
 
-- **Sem compactação:** rode até ~70% do contexto, salve o estado e dê `/clear` (ou abra nova conversa).
+- **Sem compactação:** rode até ~40% do contexto, salve o estado e dê `/clear` (ou abra nova conversa).
 - **`.harness/handoff.md`** (≤ 25 linhas, versionado): derive sempre de comandos reais (`git status`, `git log`, worktrees, issues), nunca de memória.
 - **`.harness/memory.md`** (≤ 60 linhas, versionado): stack, comandos, fontes e `## Armadilhas` (≤ 15 bullets de erros recorrentes corrigidos pelo usuário). Remova o que caducar.
 - **`.harness/state.json`** (fora do Git): atualize sempre que fase, tarefa, branch ou verificação mudar. Valores fixos: `fase` = `onboarding` · `pronto` · `spec` · `planejado` · `execucao` · `revisao` · `entrega`; `verificacao.tipo` = `teste-travado` · `objetiva`.
