@@ -1,0 +1,188 @@
+# Claude planeja, Gemini executa — roteamento de subagentes para o Antigravity
+
+## Intenção
+
+O usuário trabalha com o Claude Code como coordenador e quer que parte da execução vá para modelos
+Gemini do Antigravity (`agy`), porque são mais baratos. "Mais barato" no Antigravity é cota: todos os
+modelos Gemini dividem um limite de 5 horas e um semanal. O Claude fica com planejamento, revisão e o
+nível mais difícil; o Gemini executa o resto. Modelos fortes de outra família dão segunda opinião.
+
+Hoje isso já foi feito à mão nesta sessão (`agy -p` com `--settings` restrito) e funcionou, com três
+atritos: permissões (o `agy` headless nega ferramentas sem `permissions.allow`; `--dangerously-skip-
+permissions` é bloqueado pelo classificador do Claude Code), contexto passado à mão e rodadas de minutos
+que travavam a sessão.
+
+## Metas
+
+1. O Claude delega como sempre (ferramenta `Agent`); o `subagent-routing` decide o nível e, quando o
+   nível aponta para o Gemini, a tarefa roda no Gemini sem o Claude mudar o jeito de trabalhar.
+2. Tabela padrão (aprovada pelo usuário em 2026-11-26; ele vai testar e ajustar):
+
+   | Nível | Alvo |
+   |---|---|
+   | `leve` | `gemini-4-hydrogen-medium` |
+   | `medio` | `gemini-4-hydrogen-high` |
+   | `pesado` | `gemini-4-neon-high` |
+   | `maximo` | Claude `opus`/`max` (nativo) |
+
+3. Escalonamento: tarefa de escrita que falha 2 vezes no mesmo modelo sobe: Hydrogen → `gemini-4-neon-high`
+   → Claude `opus`/`high`.
+4. Execução isolada: tarefa que escreve roda num worktree próprio, com permissão de editar só ali e de rodar
+   só o comando de verificação. Tarefa de leitura roda na raiz, só leitura.
+5. Entrega estruturada (JSON) e verificação independente: o script re-roda a verificação depois do Gemini;
+   o relato do Gemini nunca é aceito sozinho.
+6. Background nativo: a sessão principal não fica parada enquanto o Gemini trabalha.
+7. Segunda opinião sob demanda: `gemini-4-neon-xhigh` revisa (só leitura) um plano ou diff do Claude.
+
+## Não metas
+
+- O Gemini coordenando o Claude (caminho inverso).
+- Estatísticas por provedor e várias tarefas Gemini em paralelo (fica para depois; o desenho não deve
+  impedir).
+- Funcionar dentro do Antigravity: isto é um mod do Claude Code.
+
+## Anti-metas (falha mesmo se "funcionar")
+
+- Dar ao `agy` permissão ampla (`--dangerously-skip-permissions`, `command(*)`, escrita fora do worktree).
+- Integrar mudança do Gemini sem a verificação re-rodada pelo script.
+- Rotear para modelo excluído: todos os Flash (o 3.8 Flash está em descontinuação), Gemini 4 Argon,
+  GPT-OSS 120B e Claude 4.6 (saem do Antigravity em 2026-11-30). Carbon e Orchestrator ficam fora da tabela
+  padrão (o Neon resolve por menos; o Claude já planeja).
+- Travar a sessão principal por minutos.
+
+## Restrições
+
+- API de mods do Claude Code (*early access*; tipos em `plugins/claude-mods/<mod>/.claude-plugin/types/`):
+  sem Node nem DOM; `$` não atravessa import; `$.process.run` tem teto de 10 minutos (`$.process.spawn` é
+  o caminho para mais que isso); um hook de `tool.call` pode reescrever a chamada (`next({ ...e })`) ou
+  respondê-la sozinho.
+- A ferramenta `Agent` desta versão não tem `run_in_background`: subagentes já rodam em background e avisam
+  ao terminar. Seu `model` aceita só `sonnet`/`opus`/`haiku`/`fable`.
+- `$.agent.register(AgentSpec)` cria tipos de subagente (modelo Claude, ferramentas permitidas, prompt);
+  `$.tool.register(ToolSpec)` cria ferramentas, chamadas pelo modelo como `mcp__<plugin>__<nome>` e
+  respondidas pelo próprio mod num hook `tool.call`.
+- `agy`: `--model`, `--mode accept-edits|plan`, `--settings '<json>'` (só para a execução),
+  `--output-format json`, `--json-schema`, `--print-timeout`, `-p`. Regras de permissão em
+  `permissions.allow`, como `read_file(<glob>)`, `list_dir(<glob>)`, `grep_search(<glob>)` e
+  `command(<alvo>)`; os nomes das regras de escrita e a semântica de `command(...)` estão **a confirmar no
+  spike** (ver abaixo).
+- Repositório: tudo em pt-BR; textos que o usuário vê (toasts, `/route`) em português; testes com
+  `claude plugin test` e bash; `scripts/test-all.sh` precisa continuar verde.
+
+## Abordagens
+
+| Abordagem | Situação |
+|---|---|
+| **A. Transparente no `subagent-routing`, motor em script** | **Escolhida** (usuário seguiu a recomendação). Integração "conforme a seleção de subagentes"; roteamento, tags, escalonamento e stats num lugar; o motor bash é testável e usável à mão. |
+| B. Ferramenta `Gemini` explícita num mod novo | Descartada: depende do Claude lembrar de usá-la; roteamento em dois lugares. |
+| C. Script + skill no harness, via Bash | Descartada: integração só por instrução; pedidos de permissão do Bash; sem roteamento automático. |
+
+## Como funciona (decidido)
+
+### Fluxo
+
+1. O Claude chama `Agent(description, prompt, subagent_type?, …)`.
+2. O hook `tool.call` do `subagent-routing` roda o `decide()` atual (tag → force → escolha do principal →
+   classificador → eco/boost → limites) e obtém um nível.
+3. Se o alvo do nível é Claude, segue como hoje (reescreve `model`/`effort`).
+4. Se o alvo é Gemini, o hook reescreve a chamada para o tipo de subagente **ponte**
+   `subagent-routing:gemini` (modelo `haiku`, effort `low`), com o prompt original envolvido num cabeçalho:
+   modelo Gemini, modo (`escrita` ou `leitura`), comando de verificação (se houver) e o `subagent_type`
+   original. Agentes da lista `readOnlyAgents` (ex.: `Explore`) viram modo `leitura`; os demais, `escrita`.
+5. A ponte só pode chamar a ferramenta `mcp__subagent-routing__gemini_run`. Ela repassa o cabeçalho e a
+   tarefa, espera o resultado e devolve um resumo curto + o JSON do motor como resposta do subagente.
+6. O hook `tool.call` da ferramenta `gemini_run` chama o motor `bin/gemini-run` com `$.process.spawn`
+   (timeout padrão 20 min, configurável) e responde com o JSON dele.
+7. O Claude recebe o aviso de subagente concluído, lê o JSON e decide: integrar, pedir correção ou escalar.
+
+### Motor `bin/gemini-run` (bash, dentro de `plugins/claude-mods/subagent-routing/`)
+
+- Entrada: `--modelo <id> --modo escrita|leitura [--verificar "<cmd>"] [--raiz <repo>] [--timeout <s>]`;
+  a tarefa vem no stdin. Recusa modelo fora da lista permitida (Hydrogen, Neon, Carbon por config;
+  nunca Flash/Argon/GPT-OSS).
+- Modo `escrita`: cria um worktree em `<raiz>/.worktrees/gemini-<slug>-<timestamp>` numa branch
+  `gemini/<slug>-<timestamp>` a partir do `HEAD` atual; roda o `agy` com `cwd` nesse worktree,
+  `--mode accept-edits` e `--settings` permitindo ler/listar/buscar e editar só dentro do worktree, e
+  `command(<cmd de verificação>)` quando houver.
+- Modo `leitura`: roda na raiz, `--mode plan`, só leitura/listagem/busca no repositório.
+- Pede saída `--output-format json --json-schema <schema>`, onde o schema exige: `status`
+  (`concluido`/`bloqueado`/`falhou`), `resumo`, `arquivos` (lista), `comandos` (cmd + resultado), `duvidas`.
+- Depois do `agy`, no modo `escrita`: roda o comando de verificação ele mesmo; se passar, commita no
+  worktree (`gemini: <resumo>`, sem trailer de co-autoria, `git add` dos arquivos alterados); calcula
+  `git diff --stat` contra o ponto de partida.
+- Saída (stdout, JSON): `modelo`, `modo`, `status`, `resumo`, `arquivos`, `diffstat`, `worktree`, `branch`,
+  `commit`, `verificacao` (`cmd`, `exit`, `ultimas_linhas`), `relato_gemini` (o JSON do `agy`), `duvidas`,
+  `escalar` (bool).
+- Escalonamento dentro do motor: com `--escalar`, se a verificação falhar 2 vezes no modelo atual (2ª
+  tentativa recebe a saída da falha), tenta o próximo da cadeia Gemini; esgotada a cadeia, devolve
+  `escalar: true` para o Claude seguir com `opus`.
+- Sem `agy` no PATH, sem login ou com cota esgotada: sai com `status: falhou`, motivo claro e `escalar: true`.
+
+### Mod (`subagent-routing`)
+
+- `RouteTarget` passa a aceitar `{ provider: 'claude', model, effort }` ou
+  `{ provider: 'gemini', model: '<id agy>' }`. Config salva antiga (sem `provider`) continua válida como
+  Claude (migração em `mergeConfig`).
+- `/route set <nível> <alvo>` aceita `haiku/high` (Claude) ou `gemini-4-neon-high` (Gemini); recusa modelo
+  excluído com mensagem que diz por quê.
+- Cadeia de escalonamento configurável (`/route escalar ...`), padrão Hydrogen → Neon high → Claude opus.
+- `session.start`: registra a ferramenta `gemini_run` e o tipo `subagent-routing:gemini`.
+- Política no prompt (`policyText`): explica que alguns níveis rodam no Gemini, que o resultado chega como
+  JSON do motor, que mudanças ficam no worktree/branch indicado e devem ser revisadas antes de integrar,
+  e o que fazer com `escalar: true` (delegar de novo com `#claude`, que vai ao `opus`/`high`).
+- Segunda opinião: tag `#revisao` no prompt de uma delegação (ou `/route revisao`) manda a tarefa ao
+  `gemini-4-neon-xhigh` em modo `leitura`; o resultado são achados, não mudanças.
+- Toast/status mostram o provedor (`→ gemini-4-hydrogen-high · "…" · principal`).
+
+### Decisões tomadas depois da revisão do construtor (calls do Claude, para o usuário conferir)
+
+1. **Comando de verificação.** A política ensina o Claude a pôr uma linha `verificar: <cmd>` no prompt de
+   toda delegação de escrita (ele conhece o projeto; no developing-harness, vem de `verificacao.cmd` do
+   `state.json`). O hook extrai a linha para o cabeçalho e tira do prompt. Sem comando: o Gemini executa,
+   o motor **não commita**, devolve `status: sem_verificacao` e o Claude verifica antes de integrar.
+   Nada é integrado sem verificação (anti-meta preservada).
+2. **Base do worktree e modo.** O worktree parte do `HEAD` **mais o estado sujo**: o motor aplica
+   `git diff HEAD` (com binários) e copia os não rastreados (exceto ignorados) para dentro do worktree, como
+   foi feito à mão nesta sessão. Branches Gemini ainda não integradas não entram: a política manda o Claude
+   integrar antes de delegar algo que dependa delas. O modo vem de `editsFiles()` (verbos de escrita), não do
+   tipo do agente: delegação sem verbo de escrita vira `leitura`, mesmo num `general-purpose`.
+3. **Quem pode ir para o Gemini.** Lista `geminiAgents` (editável em `/route`), padrão: `general-purpose`,
+   `Explore`, `Plan`. Agentes especializados (`web-fetch`, `claude-code-guide`, `codex:*`,
+   `statusline-setup`, agentes de plugin, agentes do usuário como `auditor`) ficam no Claude: a ponte não
+   repassa as ferramentas, skills e MCP deles.
+4. **Se o spike mostrar que o `agy` não confina a escrita** (sem regra de escrita por glob, ou `command()`
+   inutilizável): portão de decisão. O plano para depois da Task 1 e volta ao usuário com o que o spike
+   mostrou e duas saídas: escrita com `--sandbox` + checagem posterior de que nada fora do worktree mudou,
+   ou Gemini só em `leitura`/revisão. Nenhuma das duas é escolhida sem ele.
+5. **Segunda opinião.** Só a tag `#revisao`, de uso único: na mensagem do usuário (vale para as delegações
+   daquele turno, como as tags de nível) ou na delegação do Claude. Vai ao `gemini-4-neon-xhigh` em
+   `leitura`. O objeto da revisão vem no prompt (texto do plano) ou como `revisar: <branch> contra <base>`;
+   em `leitura` o motor permite `git diff`, `git log` e `git show`. Sem `/route revisao` (YAGNI).
+6. **Escalonamento e cota.** O hook passa `--escalar` em toda tarefa de `escrita`. Timeout de 20 min **por
+   execução do `agy`** e 60 min para a cadeia inteira. Tentativas: Hydrogen até 2 (a 2ª recebe a saída da
+   falha), Neon high 1; então `escalar: true`. Falha por cota, login ou `agy` ausente não gasta nova
+   tentativa: escala direto. Pior caso: 3 execuções do Gemini por tarefa.
+
+7. **O Claude pode forçar o Claude (decisão do usuário: opção A).** Tag `#claude` no prompt de uma
+   delegação manda a tarefa ao modelo Claude do mesmo nível (padrão: `leve` → `haiku`/`high`, `medio` →
+   `sonnet`/`high`, `pesado` → `opus`/`high`; `maximo` já é Claude). A política restringe o uso a dois casos:
+   depois de `escalar: true`, ou quando a tarefa precisa de algo que só o Claude faz (ferramentas, skills ou
+   MCP que o `agy` não tem). O toast mostra `#claude` sempre, para o usuário ver abuso. A escolha explícita de
+   modelo pelo Claude (`model: opus` etc.) continua só definindo o **nível**; o provedor vem da tabela.
+   Tags na delegação são um mecanismo novo: o hook do `tool.call` lê e remove `#claude` e `#revisao` do
+   prompt do `Agent`. As tags de nível (`#leve`…`#max`) continuam só do usuário.
+
+### Spike inicial (primeira tarefa do plano)
+
+Confirmar com chamadas reais e pequenas do `agy` (sem gastar cota além do mínimo): formato do
+`--output-format json` e do `--json-schema`; nomes das regras de permissão de escrita; semântica de
+`command(<alvo>)` (prefixo? exato?); comportamento com `cwd` num worktree; código de saída e mensagem
+quando a cota acaba. O desenho do motor se ajusta ao que o spike mostrar.
+
+## Deixado para quem constrói
+
+- Formato exato do cabeçalho entre hook, ponte e motor; nomes internos; layout do JSON além dos campos
+  listados.
+- Limpeza de worktrees antigos do Gemini (manter os não integrados; remover os já mesclados).
+- Testes: o motor com um `agy` falso no PATH (respostas fixas, edita um arquivo, falha de propósito); o mod
+  com `claude-code/testing` (decisão por provedor, reescrita para a ponte, migração de config, `/route`).
