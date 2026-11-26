@@ -18,13 +18,16 @@ O aluno terminou um passo (ou parou no meio), deu `/clear` e quer seguir. `/cont
 - `.harness/plan.md` e os itens `- [ ]` de `.harness/dividas.md`.
 - `state.json` ausente ou inválido: siga pelo `session.md` e pelo `plan.md` (o primeiro Passo `- [ ]`) e diga numa linha `Estado reconstruído do session.md e do plan.md.`
 
-## 2. Decidir
+## 2. Decidir (nesta ordem)
 
-- **Passo em andamento** (`status` diferente de `concluido`): retome. Responda com a âncora, `Carreguei: degrau <n> · <hipótese atual> · <próxima ação>` e **Sua vez:** a próxima ação do `session.md`.
-- **Passo concluído:** marque `[x]` no `plan.md`, avance o `state.json` para o próximo Passo `- [ ]` da mesma Tarefa, reinicie o `session.md` com o cabeçalho do novo passo e degrau 0, e apresente o passo no modo Apresentar.
-- **Tarefa concluída** (todos os Passos dela com `[x]`, mas o Marco ainda tem Tarefas abertas): marque a Tarefa com `[x]` e vá para o primeiro Passo da próxima Tarefa do mesmo Marco, como acima.
-- **Marco concluído:** pare. Diga `Marco <n> concluído.` e siga a regra do `plan.md` (seção 10 do `AGENTS.md`): em tema novo, proponha as próximas Tarefas e Passos e espere a aprovação; nos demais, peça ao aluno para dividir.
-- **Plano vazio ou só com placeholder** (`<...>`): sugira `/start`.
+1. **Plano vazio ou só com placeholder** (`<...>`): sugira `/start` e pare.
+2. **Passo em andamento:** o Passo do `state.json` ainda está `- [ ]` no `plan.md` e o `status` não é `concluido`. Retome: âncora, `Carreguei: degrau <n> · <hipótese atual> · <próxima ação>` e **Sua vez:** a próxima ação do `session.md`.
+3. **Passo concluído** (`status: concluido`, ou o Passo do `state.json` já está `[x]`):
+   - Se o Passo do `state.json` ainda está `- [ ]`, marque `[x]`. Nunca marque outro Passo.
+   - O próximo é o **primeiro Passo `- [ ]` do `plan.md`**, em qualquer Tarefa do Marco atual. Marque com `[x]` a Tarefa cujos Passos terminaram.
+   - Avance o `state.json` para esse Passo com `status: em_andamento`, reinicie o `session.md` com o cabeçalho do novo passo e degrau 0, e apresente o passo no modo Apresentar.
+4. **Próxima Tarefa sem Passos:** em tema novo, proponha os Passos e espere a aprovação; nos demais, peça ao aluno para dividir (regra do `plan.md`, seção 10 do `AGENTS.md`).
+5. **Marco concluído** (nenhum `- [ ]` no Marco): pare. Diga `Marco <n> concluído.` e siga a mesma regra: em tema novo, proponha as próximas Tarefas e Passos e espere a aprovação; nos demais, peça ao aluno para dividir.
 
 ## 3. Ao apresentar um passo novo
 

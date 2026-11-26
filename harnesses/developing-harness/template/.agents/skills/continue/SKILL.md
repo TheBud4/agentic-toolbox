@@ -19,8 +19,13 @@ O usuário terminou uma task, deu `/clear` e quer seguir. `/continue` é o sinal
 
 ## 2. Decidir
 
-- **Task em andamento** (`state.json` com `status: em_andamento`, branch existente e ainda não mesclada): retome essa task na fase registrada. Se a branch está num worktree, trabalhe em `.worktrees/<branch>`, não na raiz. Nunca crie uma segunda branch ou worktree para a mesma task (vale também quando o usuário roda `/continue` sem `/clear` antes).
-- **Task anterior concluída:** a próxima é a do "Próximo passo" do `handoff.md`. Se ele não nomeia uma task, use o primeiro item pronto do backlog: em `local`, o primeiro `- [ ]` de `## Ativo` e depois de `## Backlog` no `.harness/plan.md`; em `github`, a próxima Sub-Issue aberta do Epic ativo. Respeite dependências e o WIP de `.agents/rules/projeto.md`.
+- **Task em andamento:** `state.json` com `fase` em `execucao`, `revisao` ou `entrega` e `branch` diferente de `main`/`master`/vazio, **e** a task ainda não entregue. Entregue = no modo `github`, `gh pr view <branch> --json state` responde `MERGED`; no modo `local`, a task está com `[x]` no `.harness/plan.md`. Não use `git branch --merged`: o squash merge deixa a branch sempre "não mesclada".
+  - Retome na fase registrada. Se a branch está num worktree, trabalhe no caminho que `git worktree list` mostra para ela (`.worktrees/<branch com / trocado por ->`), não na raiz.
+  - Nunca crie uma segunda branch ou worktree para a mesma task (vale também quando o usuário roda `/continue` sem `/clear` antes).
+- **Task anterior entregue** (ou nenhuma em andamento): leia o "Próximo passo" do `handoff.md`.
+  - Se ele nomeia um skill (`/audit`, `/plan`, `/spec`…), diga `Próximo: <skill> (<motivo do handoff>).` e pare: o usuário roda o skill.
+  - Se nomeia uma task, ela é a próxima.
+  - Se não nomeia nada útil, use o primeiro item pronto do backlog: em `local`, o primeiro `- [ ]` de `## Ativo` e depois de `## Backlog` no `.harness/plan.md`; em `github`, a próxima Sub-Issue aberta do Epic ativo, na ordem do Epic. Respeite dependências e o WIP de `.agents/rules/projeto.md`.
 - Backlog com placeholder do template (`<id>`, `<título curto>`) conta como vazio.
 
 ## 3. Bloqueios — pare e diga em 1 linha o que falta
@@ -29,9 +34,9 @@ O usuário terminou uma task, deu `/clear` e quer seguir. `/continue` é o sinal
 | :--- | :--- |
 | A próxima depende de um PR ainda aberto | `Bloqueado: #<N> depende do PR #<P>, ainda não mesclado. Mescle e rode /continue.` |
 | Trava de testes da task anterior ainda ativa | `Bloqueado: remova a trava da task anterior (rm .harness/locks/testes-travados.d/<id>) e rode /continue.` |
-| Mudanças sem commit | `Bloqueado: há mudanças sem commit (<arquivos>). Commite, descarte ou diga o que fazer.` |
+| Mudanças sem commit ao **começar** uma task nova (ignore `.harness/handoff.md` e `.harness/plan.md`, que o `salvar` e a Fase 6 deixam sem commit; ao **retomar** na branch da própria task, mudanças são o trabalho em curso e não bloqueiam) | `Bloqueado: há mudanças sem commit (<arquivos>). Commite, descarte ou diga o que fazer.` |
 | Backlog vazio | `Backlog vazio. Próximo: /spec para uma feature nova ou /plan para uma spec aprovada.` |
-| Duas candidatas empatadas | Liste as duas (`#<id> — <título>`) e pergunte qual seguir. |
+| Empate real: duas ou mais tasks desbloqueadas sem ordem entre elas (nem posição no `## Ativo`/Epic, nem dependência, nem prioridade escrita). Ordem do backlog não é empate: siga a primeira. | Liste as candidatas (`#<id> — <título>`) e pergunte qual seguir. |
 
 ## 4. Começar
 

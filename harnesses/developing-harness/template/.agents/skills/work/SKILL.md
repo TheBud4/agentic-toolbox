@@ -36,5 +36,5 @@ Executa tarefas com isolamento de branch/worktree, verificação real e entrega 
    - **Modo `local`:** apresente resumo e peça aprovação. Após OK, peça ao usuário liberar a `main` (`touch .harness/locks/main-liberado`), faça `git switch main && git merge --squash <branch> && git commit` e marque `[x]` em `.harness/plan.md`.
    - Registre fechamento curto (`.harness/templates/close.md`), limpe worktree (`git worktree unlock` se travado → `git worktree remove`) e apague a branch com `git branch -d`.
    - Peça ao usuário remover a trava da tarefa (`rm .harness/locks/testes-travados.d/<id>`).
-   - Derive `.harness/handoff.md` de comandos reais do repo (`git status`, `git log`, `git worktree list`, issues) e volte `.harness/state.json` para `fase: "planejado"` (ou `"pronto"` se o backlog esvaziou).
+   - Derive `.harness/handoff.md` de comandos reais do repo (`git status`, `git log`, `git worktree list`, issues) e volte `.harness/state.json` para `fase: "planejado"` (ou `"pronto"` se o backlog esvaziou), com `tarefa` e `branch` vazios.
    - Se fechou a última Sub-Issue de um Epic/Slice, indique `/audit`.

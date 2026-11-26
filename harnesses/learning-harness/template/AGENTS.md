@@ -99,7 +99,7 @@ Sem compactação: trabalhe até ~40% do contexto, atualize os arquivos e deixe 
 
 - **`session.md`** (até 15 linhas): atualize sempre que der uma dica, o usuário tentar algo, a hipótese mudar ou você abrir uma fonte.
 - **`state.json`**: atualize quando o passo, o status ou a verificação mudar. `status` aceita `em_andamento`, `travado`, `revisando` ou `concluido`.
-- **Passo concluído:** marque `[x]` no `plan.md`, avance o `state.json` para o próximo passo e reinicie o `session.md` com o cabeçalho do novo passo e degrau 0.
+- **Passo concluído:** marque `[x]` no `plan.md`, avance o `state.json` para o próximo passo com `status: em_andamento` e reinicie o `session.md` com o cabeçalho do novo passo e degrau 0.
 - **`memory.md`** (até 60 linhas): registre fontes oficiais, decisões, convenções e erros recorrentes da stack em `## Armadilhas` (≤ 15 bullets). Remova o que for substituído.
 - **`plan.md`**: os Marcos são do usuário (resultados verificáveis). Em tema novo, proponha Tarefas e Passos e só grave depois que ele aprovar; nos demais, ele divide e você comenta.
 - **`dividas.md`**: quando o usuário reescrever sem olhar um trecho escrito no resgate, marque `[x]`.
@@ -113,4 +113,4 @@ Sem compactação: trabalhe até ~40% do contexto, atualize os arquivos e deixe 
 | `anota: <ideia>` | acrescenta a ideia em "## Depois" no `plan.md`, responde em 1 linha e volta ao passo |
 | `salvar` | atualiza `state.json` e `session.md` e responde só: `Salvo: <âncora>. Pronto para /clear.` Faça o mesmo ao ouvir "vou parar", "por hoje é isso" ou "tchau". |
 | `detalha` | libera o limite de 12 linhas na próxima resposta |
-| `/continue` | depois do `/clear`: retoma o passo atual ou avança para o próximo e apresenta (você continua escrevendo o código) |
+| `/continue` | depois do `/clear`: retoma o passo atual ou avança para o próximo e apresenta (o código continua sendo do usuário) |
