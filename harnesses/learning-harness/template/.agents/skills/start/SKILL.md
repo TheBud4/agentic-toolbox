@@ -24,5 +24,6 @@ Configura o `learning-harness` neste repositório sem escrever o código que o a
    - `.harness/livre.txt` — globs aprovados pelo aluno.
    - `.harness/plan.md` — Marco 1 (e propor Tarefa 1 / Passo 1 se for tema novo).
    - `.harness/state.json` e `.harness/session.md` — passo inicial com critério de verificação e degrau 0.
-4. **Validar ambiente:** confirme `command -v jq`, permissão executável em `.harness/bin/*.sh` e os domínios de documentação em `.claude/settings.json`.
+   - `.claude/settings.json` — preencher `permissions.allow` com `WebFetch(domain:<doc oficial>)` das fontes listadas no `memory.md` e `Bash(<cmd de doc local>:*)` (ex.: `go doc`, `man`) da stack do projeto.
+4. **Validar ambiente:** confirme `command -v jq`, permissão executável em `.harness/bin/*.sh` e os domínios/comandos de documentação em `.claude/settings.json`.
 5. **Fechar (≤ 10 linhas):** mostre a âncora inicial, o que foi configurado e **Sua vez:** o primeiro passo.

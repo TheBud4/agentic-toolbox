@@ -38,10 +38,14 @@ fi
 [ -n "$root" ] || root="$PWD"
 h="$root/.harness"
 
-# 1. Proteção via shell: nunca permitir que o agente crie ou altere o resgate
+# 1. Proteção via shell: libera comandos só de leitura; bloqueia escrita/remoção
+# sobre resgate ou locks/. Ofuscação deliberada (ex.: variáveis, eval, subshell) é limite conhecido.
 if [ -n "$cmd" ]; then
-  if grep -qE '\.harness/locks(/resgate)?([[:space:];&|"'\'']|$)' <<<"$cmd"; then
-    bloquear "Bloqueado: .harness/locks/resgate é exclusivo do usuário. Peça para ele rodar: touch .harness/locks/resgate"
+  if grep -qE '(^|[^A-Za-z0-9_-])(resgate([^A-Za-z0-9_-]|$)|locks/)|\.harness/locks([^A-Za-z0-9_-]|$)' <<<"$cmd"; then
+    cmd_clean="$(sed -E 's/[0-9&]*>>?[[:space:]]*(\/dev\/null|&[0-9])//g' <<<"$cmd")"
+    if grep -qE '>|(^|[^A-Za-z0-9_-])(touch|tee|cp|mv|ln|install|dd|truncate|rm|unlink|chmod)([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_-])(sed|perl)[[:space:]]+([^;&|]*[[:space:]])?(-[A-Za-z]*i|--in-place)' <<<"$cmd_clean"; then
+      bloquear "Bloqueado: .harness/locks/resgate é exclusivo do usuário. Peça para ele rodar: touch .harness/locks/resgate"
+    fi
   fi
   permitir
 fi

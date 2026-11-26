@@ -63,7 +63,7 @@ Resumo. As regras completas estão em [`template/AGENTS.md`](template/AGENTS.md)
 
 - **Bloqueio:** no Claude Code e no Antigravity, o hook `PreToolUse` (`.harness/bin/guard.sh`) bloqueia a escrita no código do projeto e impede criar ou alterar `.harness/locks/resgate` pelo shell. Libera `.harness/` (menos `locks/`), os caminhos de `livre.txt` (boilerplate que não ensina, como `CMakeLists.txt`) e arquivos fora do projeto.
 - **Resgate:** você roda `touch .harness/locks/resgate` no terminal (no Claude Code, direto no chat: `! touch .harness/locks/resgate`). Vale 10 minutos, e cada arquivo escrito vira uma linha em `.harness/dividas.md`. Na sessão seguinte o agente lembra, de forma opcional, de reescrever sem olhar.
-- **Limitação conhecida:** escrita indireta de código do projeto via shell (ex.: `sed -i`, `>`) continua coberta pela regra escrita. Resolver só se acontecer na prática.
+- **Limitação conhecida:** escrita indireta de código do projeto via shell (ex.: `sed -i`, `>`) continua coberta pela regra escrita, e ofuscação deliberada de comandos sobre `locks/` ou `resgate` (ex.: variáveis, `eval`, subshells) não é interceptada pelo `guard.sh`. Resolver só se acontecer na prática.
 - **Ferramentas sem o hook** (o Codex, por exemplo): o agente segue a regra, confere o arquivo de resgate e registra a dívida ele mesmo.
 
 ---
@@ -74,7 +74,7 @@ Sem compactação: trabalhe até ~70% do contexto, salve e rode `/clear` (ou abr
 
 - **O que sobrevive:** `state.json` (onde estamos), `session.md` (o passo atual: degrau, tentativas, dicas, fontes lidas, hipótese, próxima ação), `plan.md` e `memory.md` (inclui `## Armadilhas`).
 - O agente atualiza esses arquivos **continuamente**, sem esperar pedido; saídas longas de compilação/testes vão para `.harness/logs/verify.log`.
-- **Salvamento automático aos 70%** pelo hook `Stop` (`check-context.sh`): força 1 turno final para atualizar `state.json` e `session.md` e avisa `/clear` (alerta crítico aos 85%). Exato no Claude Code; estimado por bytes no Antigravity.
+- **Salvamento automático aos 70%** pelo hook `Stop` (`check-context.sh`): força 1 turno final para atualizar `state.json` e `session.md` e avisa `/clear` (alerta crítico aos 85%). Exato no Claude Code (janela de 1M quando o `model` dos settings tem `[1m]`; o campo `Teto de contexto` do `projeto.md` em `auto` usa isso, ou um número fixa a janela); estimado por bytes no Antigravity.
 - **Orçamento de `session.md`:** `guard-session.sh` avisa se `session.md` passar de 30 linhas (alvo: 15).
 - **Recarga automática** pelo hook `SessionStart` (`carregar.sh`): ao abrir e após `/clear`, injetando também `~/.harness/perfil.md` (se existir).
 - A primeira resposta mostra `Carreguei: …` para você conferir.
@@ -99,7 +99,7 @@ seu-projeto/
 ├── AGENTS.md                # Regras completas (80% ASD-STE100 + escada de dicas)
 ├── CLAUDE.md                # Importa AGENTS.md, memória e regras do projeto (Claude Code)
 ├── .claude/
-│   ├── settings.json        # Hooks (PreToolUse, PostToolUse, SessionStart, Stop) e domínios liberados
+│   ├── settings.json        # Hooks (PreToolUse, PostToolUse, SessionStart, Stop) e permissões de doc (via /start)
 │   └── skills/start/        # Stub /start (aponta para .agents/skills/start/)
 ├── .agents/
 │   ├── hooks.json           # Mesmos hooks com --antigravity (via ../.harness/bin/)
@@ -152,7 +152,7 @@ Edite o perfil com o que você domina, o que está aprendendo e como prefere apr
    printf '%s\n' AGENTS.md CLAUDE.md .claude/ .agents/ .harness/ >> .git/info/exclude
    ```
    Se preferir versionar o `plan.md` e o `memory.md`, pule este passo; o `.harness/.gitignore` já tira do Git o `state.json`, o `session.md` e o arquivo de resgate.
-4. **Configure com `/start`:** abra o Claude Code ou Antigravity na raiz do projeto e rode `/start` para preencher `projeto.md`, `memory.md`, `livre.txt`, `plan.md`, `state.json` e `session.md` automaticamente (ajuste domínios extras em `.claude/settings.json` se precisar).
+4. **Configure com `/start`:** abra o Claude Code ou Antigravity na raiz do projeto e rode `/start` para preencher `projeto.md`, `memory.md`, `livre.txt`, `plan.md`, `state.json`, `session.md` e as permissões de documentação em `.claude/settings.json` automaticamente.
 5. **Confira:** no Claude Code, rode `/hooks` e veja `PreToolUse`, `PostToolUse`, `SessionStart` e `Stop`. Para testar os scripts direto neste repo, rode `./harnesses/learning-harness/tests/hooks.test.sh`. No Antigravity, veja a seção 8.
 
 ---

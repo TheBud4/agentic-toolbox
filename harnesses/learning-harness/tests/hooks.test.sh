@@ -24,6 +24,9 @@ assert_contains() {
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+# HOME isolado: os scripts leem ~/.claude/settings.json e ~/.harness/perfil.md.
+export HOME="$TMP/home"
+mkdir -p "$HOME"
 
 PROJ="$TMP/proj"
 mkdir -p "$PROJ"
@@ -78,6 +81,41 @@ rc=$?
 set -e
 assert_eq "guard: libera comando de teste no Bash" "0" "$rc"
 
+for cmd_ok in \
+  "find .harness/locks/resgate -mmin -10" \
+  "find .harness/locks/resgate -mmin -10 2>/dev/null" \
+  "ls .harness/locks"
+do
+  set +e
+  jq -cn --arg c "$cmd_ok" '{tool_input:{command:$c}}' | CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard.sh" >/dev/null 2>&1
+  rc=$?
+  set -e
+  assert_eq "guard: libera leitura em locks ($cmd_ok)" "0" "$rc"
+done
+
+out="$( jq -cn --arg p "$PROJ" --arg c "find .harness/locks/resgate -mmin -10" '{workspacePaths:[$p],toolCall:{name:"run_command",args:{CommandLine:$c}}}' | "$BIN/guard.sh" --antigravity )"
+assert_eq "guard: libera find resgate (AG)" "allow" "$(jq -r .decision <<<"$out")"
+
+for cmd_blk in \
+  "cd .harness && touch locks/resgate" \
+  "echo > .harness/locks/resgate" \
+  "rm -rf .harness/locks" \
+  "cp x .harness/locks/resgate" \
+  "ln -s /tmp/x locks/resgate" \
+  "sed -i 's/a/b/' .harness/locks/resgate" \
+  "perl -i -pe 's/a/b/' .harness/locks/resgate" \
+  "echo x | tee .harness/locks/resgate"
+do
+  set +e
+  jq -cn --arg c "$cmd_blk" '{tool_input:{command:$c}}' | CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard.sh" >/dev/null 2>&1
+  rc=$?
+  set -e
+  assert_eq "guard: bloqueia escrita em locks ($cmd_blk)" "2" "$rc"
+done
+
+out="$( jq -cn --arg p "$PROJ" --arg c "cd .harness && touch locks/resgate" '{workspacePaths:[$p],toolCall:{name:"run_command",args:{CommandLine:$c}}}' | "$BIN/guard.sh" --antigravity )"
+assert_eq "guard: bloqueia touch relativo em locks/resgate (AG)" "deny" "$(jq -r .decision <<<"$out")"
+
 # 3. guard.sh — libera caminhos em livre.txt
 echo "CMakeLists.txt" >> "$PROJ/.harness/livre.txt"
 set +e
@@ -99,7 +137,7 @@ rm -f "$PROJ/.harness/locks/resgate"
 # 5. guard-session.sh — avisa acima de 30 linhas (CC e AG)
 seq 1 35 > "$PROJ/.harness/session.md"
 out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/guard-session.sh" <<<"{\"tool_input\":{\"file_path\":\"$PROJ/.harness/session.md\"}}" )"
-assert_contains "guard-session: avisa acima de 30 linhas (CC)" "guard-session:" "$out"
+assert_contains "guard-session: avisa o modelo acima de 30 linhas (CC)" "guard-session:" "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out")"
 
 out="$( "$BIN/guard-session.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"]}" )"
 assert_contains "guard-session: injeta aviso ephemeral (AG)" "guard-session:" "$(jq -r '.injectSteps[0].ephemeralMessage // empty' <<<"$out")"
@@ -139,6 +177,36 @@ assert_eq "check-context: 75% força salvamento (AG)" "continue" "$(jq -r .decis
 
 out="$( HARNESS_CONTEXT_WINDOW=4000 "$BIN/check-context.sh" --antigravity <<<"{\"workspacePaths\":[\"$PROJ\"],\"conversationId\":\"ag2\",\"transcriptPath\":\"$T_AG\",\"terminationReason\":\"USER_CANCELED\"}" )"
 assert_eq "check-context: respeita USER_CANCELED (AG)" "allow" "$(jq -r .decision <<<"$out")"
+
+# Janela de contexto: [1m] nos settings, número no projeto.md e HARNESS_CONTEXT_WINDOW
+T_W="$TMP/janela.jsonl"
+echo '{"message":{"model":"claude-opus-5-5","usage":{"input_tokens":300000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' > "$T_W"
+out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"lw1\",\"transcript_path\":\"$T_W\"}" )"
+assert_eq "check-context: sem [1m], 300k passa de 200k e bloqueia (CC)" "block" "$(jq -r .decision <<<"$out")"
+mkdir -p "$PROJ/.claude"
+echo '{"model":"opus[1m]"}' > "$PROJ/.claude/settings.local.json"
+out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"lw2\",\"transcript_path\":\"$T_W\"}" )"
+assert_eq "check-context: opus[1m] nos settings usa 1M (CC)" "" "$out"
+rm "$PROJ/.claude/settings.local.json"
+mkdir -p "$HOME/.claude" && echo '{"model":"sonnet[1m]"}' > "$HOME/.claude/settings.json"
+out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"lw3\",\"transcript_path\":\"$T_W\"}" )"
+assert_eq "check-context: [1m] nos settings do usuário usa 1M (CC)" "" "$out"
+cp "$PROJ/.agents/rules/projeto.md" "$TMP/projeto.bak"
+sed -i 's/| \*\*Teto de contexto (tokens)\*\* | .*/| **Teto de contexto (tokens)** | `350000` |/' "$PROJ/.agents/rules/projeto.md"
+out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"lw4\",\"transcript_path\":\"$T_W\"}" )"
+assert_eq "check-context: número no projeto.md vence o [1m] (CC)" "block" "$(jq -r .decision <<<"$out")"
+out="$( HARNESS_CONTEXT_WINDOW=1000000 CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"lw5\",\"transcript_path\":\"$T_W\"}" )"
+assert_eq "check-context: HARNESS_CONTEXT_WINDOW vence tudo (CC)" "" "$out"
+cp "$TMP/projeto.bak" "$PROJ/.agents/rules/projeto.md"
+rm "$HOME/.claude/settings.json"
+
+# Linha truncada no transcript não derruba a leitura (antes caía na estimativa por bytes)
+T_TR="$TMP/truncado.jsonl"
+echo '{"message":{"model":"claude-opus-5-5","usage":{"input_tokens":20000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' > "$T_TR"
+printf '%s\n' '{"message":{"content":"cortad' >> "$T_TR"
+head -c 900000 /dev/zero | tr '\0' 'a' >> "$T_TR"
+out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\"ltr1\",\"transcript_path\":\"$T_TR\"}" )"
+assert_eq "check-context: linha truncada não infla a estimativa (CC)" "" "$out"
 
 echo "Resultado: $pass/$((pass + fail)) testes passaram ($fail falhas)"
 (( fail == 0 ))

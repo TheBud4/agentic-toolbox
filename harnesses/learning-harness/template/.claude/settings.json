@@ -1,16 +1,6 @@
 {
   "permissions": {
-    "allow": [
-      "WebFetch(domain:registry.khronos.org)",
-      "WebFetch(domain:docs.vulkan.org)",
-      "WebFetch(domain:www.glfw.org)",
-      "WebFetch(domain:en.cppreference.com)",
-      "WebFetch(domain:man7.org)",
-      "WebFetch(domain:go.dev)",
-      "WebFetch(domain:pkg.go.dev)",
-      "Bash(go doc:*)",
-      "Bash(man:*)"
-    ]
+    "allow": []
   },
   "hooks": {
     "PreToolUse": [

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Vigia o orçamento de linhas do .harness/session.md (alvo 15, limite 30).
-#   Claude Code (PostToolUse):    guard-session.sh                (JSON systemMessage)
+#   Claude Code (PostToolUse):    guard-session.sh                (JSON additionalContext para o modelo + systemMessage para o usuário)
 #   Antigravity (PostInvocation): guard-session.sh --antigravity  (JSON injectSteps ephemeralMessage)
 set -euo pipefail
 
@@ -42,7 +42,7 @@ else
   lines="$(wc -l < "$file" | tr -d ' ')"
   if (( lines > budget )); then
     msg="guard-session: .harness/session.md tem $lines linhas (alvo 15, limite $budget). Enxugue mantendo só o passo atual."
-    jq -cn --arg m "$msg" '{systemMessage:$m}' || true
+    jq -cn --arg m "$msg" '{systemMessage:$m, hookSpecificOutput:{hookEventName:"PostToolUse", additionalContext:$m}}' || true
   fi
 fi
 
