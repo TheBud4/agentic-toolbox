@@ -36,7 +36,7 @@ Vale para chat, docs, ADRs, issues, PRs e comentários de código.
 
 - **Modo Completo (6 fases):** `1. Spec (/spec)` → `2. Plano (/plan → planner)` → `3. Publicação (publisher, ensaio → CONFIRMADO PELO USUÁRIO: publicar)` → `4. Execução (/work → test-writer + implementer)` → `5. Revisão/Auditoria (reviewer + /audit)` → `6. Entrega (PR → Squash & Merge humano + handoff)`.
 - **Modo Rápido (bugfix/ajuste pequeno):** pule Epic, `planner` e `/audit`, mas registre **1 issue/tarefa enxuta**, branch curta, verificação e PR/merge. Nunca altere sem registro.
-- **Skills sob demanda:** `/start` (onboarding), `/spec` (Fase 1), `/design` (UI/UX), `/plan` (Fases 2–3), `/work` (Fases 4–6), `/debug` (causa raiz), `/audit` (auditoria + destilação para `docs/`).
+- **Skills sob demanda:** `/start` (onboarding), `/spec` (Fase 1), `/design` (UI/UX), `/plan` (Fases 2–3), `/work` (Fases 4–6), `/debug` (causa raiz), `/audit` (auditoria + destilação para `docs/`), `/continue` (depois do `/clear`: retoma ou começa a próxima task).
 - **Destino único em `docs/`:** requisitos em `docs/specs/`, decisões/trade-offs em `docs/adr/`, dúvidas ativas em `docs/incertezas.md`, banco em `docs/architecture/MER.dbml`, UI em `docs/design/tokens.md`. Sem `design-doc` solto nem `docs/superpowers/`.
 
 ## 4. Código — Karpathy e higiene

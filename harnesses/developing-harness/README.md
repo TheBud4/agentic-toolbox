@@ -54,7 +54,7 @@ Mesmo script para Claude Code e Antigravity (`--antigravity`).
 
 ## ⚡ 4. Comandos e skills
 
-**Skills sob demanda:** `/start` (onboarding), `/spec`, `/design`, `/plan`, `/work`, `/debug`, `/audit`.
+**Skills sob demanda:** `/start` (onboarding), `/spec`, `/design`, `/plan`, `/work`, `/debug`, `/audit` e `/continue` (depois do `/clear`, retoma a task em andamento ou começa direto a próxima; para só se algo bloquear).
 
 **Comandos curtos no chat:**
 - `anota: <ideia>` — guarda ideia paralela em `## Depois` no `.harness/plan.md`.
@@ -79,11 +79,11 @@ template/
 ├── .claude/
 │   ├── settings.json           # Hooks (PreToolUse, PostToolUse, SessionStart, Stop) e env HARNESS_AGENT=1
 │   ├── agents/                 # planner, publisher, test-writer, implementer, reviewer
-│   └── skills/                 # Stubs /start, /spec, /design, /plan, /work, /debug, /audit
+│   └── skills/                 # Stubs /start, /spec, /design, /plan, /work, /debug, /audit, /continue
 ├── .agents/
 │   ├── hooks.json              # Mesmos hooks com --antigravity (via ../.harness/bin/)
 │   ├── rules/projeto.md        # Config do projeto (idioma, modo, WIP, fora de escopo)
-│   └── skills/                 # Fonte única das 7 skills (SKILL.md)
+│   └── skills/                 # Fonte única das 8 skills (SKILL.md)
 └── .harness/
     ├── .gitignore              # Ignora state.json, logs/, locks/ e legado/
     ├── bin/                    # Scripts de hook e segurança (+ lib-shell.sh, travar-testes.sh, check-locks.sh)
