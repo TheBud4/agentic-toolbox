@@ -447,6 +447,11 @@ out="$( CLAUDE_PROJECT_DIR="$PROJ" "$BIN/check-context.sh" <<<"{\"session_id\":\
 assert_eq "revisão: teto sem crases é lido" "block" "$(jq -r .decision <<<"$out")"
 cp "$TMP/projeto2.bak" "$PROJ/.agents/rules/projeto.md"
 
+# 15. Sem corrida de SIGPIPE: "flags_git | grep -q" com pipefail dava falso ~4% das vezes
+falsos="$(bash -c 'set -euo pipefail; source "$1/lib-shell.sh"; GIT_SUB=branch; GIT_ARGS=(--delete --force -D x); n=0
+  for _ in $(seq 400); do tem_flag_longa --delete || n=$((n + 1)); tem_flag_curta D || n=$((n + 1)); done; echo "$n"' _ "$BIN")"
+assert_eq "lib-shell: tem_flag_* sem corrida de SIGPIPE (800 checagens)" "0" "$falsos"
+
 # 13. Git hooks (core.hooksPath): só valem com HARNESS_AGENT=1
 for s in "$TPL"/.harness/git-hooks/*; do
   bash -n "$s" && ok || nok "sintaxe inválida em git-hooks/$(basename "$s")"

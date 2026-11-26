@@ -145,12 +145,17 @@ flags_git() {
 
 # Verdadeiro se a flag curta -$1 aparece (sozinha ou num grupo como -am).
 tem_flag_curta() {
-  flags_git | grep -qxF -- "-$1"
+  # Sem pipe: com pipefail, "flags_git | grep -q" dava falso quando o grep saía antes (SIGPIPE).
+  local flags
+  flags="$(flags_git)"
+  grep -qxF -- "-$1" <<<"$flags"
 }
 
 # Verdadeiro se a flag longa $1 aparece.
 tem_flag_longa() {
-  flags_git | grep -qxF -- "$1"
+  local flags
+  flags="$(flags_git)"
+  grep -qxF -- "$1" <<<"$flags"
 }
 
 # Raiz principal do repo (igual em todos os worktrees). Fora de um repo, devolve $1.

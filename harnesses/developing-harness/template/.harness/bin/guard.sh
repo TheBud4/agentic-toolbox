@@ -186,7 +186,7 @@ alvos_escrita() {
       for a in "${TOKENS[@]:1}"; do [[ "$a" == -* ]] || printf '0 %s\n' "$a"; done ;;
     dd) for a in "${TOKENS[@]:1}"; do [[ "$a" == of=* ]] && printf '0 %s\n' "${a#of=}"; done ;;
     sed|perl)
-      if printf '%s\n' "${TOKENS[@]:1}" | grep -qE '^(-[a-zA-Z]*i|--in-place)'; then
+      if grep -qE '^(-[a-zA-Z]*i|--in-place)' <<<"$(printf '%s\n' "${TOKENS[@]:1}")"; then
         for a in "${TOKENS[@]:1}"; do [[ "$a" == -* ]] || printf '0 %s\n' "$a"; done
       fi ;;
   esac
@@ -254,12 +254,12 @@ while IFS= read -r -d '' trecho; do
       ;;
     config)
       # Ler é livre (git config --get core.hooksPath); escrever hooksPath ou o upstream da main, não.
-      if printf '%s\n' "${GIT_ARGS[@]}" | grep -qxE -- '-e|--edit'; then bloquear "$MSG_HOOKS"; fi
+      if grep -qxE -- '-e|--edit' <<<"$(printf '%s\n' "${GIT_ARGS[@]}")"; then bloquear "$MSG_HOOKS"; fi
       chave="$(printf '%s\n' "${GIT_ARGS[@]}" | grep -vE '^-' | head -n 1 || true)"
       leitura=0
-      printf '%s\n' "${GIT_ARGS[@]}" | grep -qxE -- '--get|--get-all|--get-regexp|--list|-l|--show-origin|--show-scope|--name-only' && leitura=1
+      grep -qxE -- '--get|--get-all|--get-regexp|--list|-l|--show-origin|--show-scope|--name-only' <<<"$(printf '%s\n' "${GIT_ARGS[@]}")" && leitura=1
       if [ "$(printf '%s\n' "${GIT_ARGS[@]}" | grep -vcE '^-' || true)" -le 1 ] &&
-         ! printf '%s\n' "${GIT_ARGS[@]}" | grep -qE -- '^--(unset|unset-all|replace-all|add|rename-section|remove-section)$'; then
+         ! grep -qE -- '^--(unset|unset-all|replace-all|add|rename-section|remove-section)$' <<<"$(printf '%s\n' "${GIT_ARGS[@]}")"; then
         leitura=1
       fi
       if (( ! leitura )) && grep -qiE '^core\.hookspath$|^branch\.(main|master)\.' <<<"$chave"; then
@@ -270,13 +270,14 @@ while IFS= read -r -d '' trecho; do
       bloquear "Bloqueado: git update-ref mexe em refs direto (inclusive no upstream da main). Use commit/merge numa branch."
       ;;
     fetch)
-      if printf '%s\n' "${GIT_ARGS[@]}" | grep -vE '^-' | grep -qF ':'; then
+      refspecs="$(grep -vE '^-' <<<"$(printf '%s\n' "${GIT_ARGS[@]}")" || true)"
+      if grep -qF ':' <<<"$refspecs"; then
         bloquear "Bloqueado: git fetch com refspec <origem>:<destino> pode reescrever a main ou o upstream dela. Use git fetch [remoto]."
       fi
       ;;
     reset)
       if { [ "$branch" = main ] || [ "$branch" = master ]; } && ! liberado main-liberado &&
-         ! printf '%s\n' "${GIT_ARGS[@]}" | grep -qE '^(origin/(main|master)|@\{u(pstream)?\}|(main|master)@\{u(pstream)?\})$'; then
+         ! grep -qE '^(origin/(main|master)|@\{u(pstream)?\}|(main|master)@\{u(pstream)?\})$' <<<"$(printf '%s\n' "${GIT_ARGS[@]}")"; then
         bloquear "Bloqueado: git reset na $branch só para o upstream (git reset --hard origin/$branch) ou com main-liberado."
       fi
       ;;
@@ -296,7 +297,7 @@ while IFS= read -r -d '' trecho; do
         bloquear "Bloqueado: use 'git branch -d' (apaga só branches mescladas). Apagar à força exige ação do usuário."
       fi
       # Upstream, força, renomear ou copiar envolvendo a main.
-      if printf '%s\n' "${GIT_ARGS[@]}" | grep -qE '(^|[=/])(main|master)$' &&
+      if grep -qE '(^|[=/])(main|master)$' <<<"$(printf '%s\n' "${GIT_ARGS[@]}")" &&
          { tem_flag_curta u || tem_flag_curta t || tem_flag_curta f || tem_flag_curta m || tem_flag_curta M ||
            tem_flag_curta c || tem_flag_curta C || tem_flag_longa --set-upstream-to ||
            tem_flag_longa --unset-upstream || tem_flag_longa --track || tem_flag_longa --force; }; then
