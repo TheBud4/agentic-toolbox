@@ -1,0 +1,42 @@
+# Verificações do repositório. Espelha scripts/test-all.sh.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  harnesses:
+    name: harnesses (shell)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ferramentas
+        run: |
+          jq --version
+          shellcheck --version | head -2
+          git --version
+      - name: Sincronia, sintaxe, shellcheck e suítes
+        run: scripts/test-all.sh --harness
+
+  plugins:
+    name: plugins (claude-mods)
+    runs-on: ubuntu-latest
+    # O runner de testes do Claude Code em CI ainda não foi validado aqui: não bloqueia o PR.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Instala o Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+      - name: validate e test de cada mod
+        working-directory: plugins/claude-mods
+        run: |
+          claude plugin validate .
+          for m in subagent-routing usage-band cassino; do
+            claude plugin validate "$m"
+            claude plugin test "$m"
+          done
