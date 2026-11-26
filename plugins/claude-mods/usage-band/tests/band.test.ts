@@ -119,10 +119,12 @@ test('one-line band: meters left, git and model right; warnings only as toasts',
     expect(await ui.find({ type: 'Text', text: /^ctx$/ }), `${surface}: /^ctx$/`).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^75%$/ }), `${surface}: /^75%$/`).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^5h$/ }), `${surface}: /^5h$/`).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^63%$/ }), `${surface}: /^63%$/`).toBeDefined()
+    // Janelas mostram o consumido (37% usado), como o contexto: barra cheia = perigo.
+    expect(await ui.find({ type: 'Text', text: /^37%$/ }), `${surface}: /^37%$/`).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^63%$/ }), `${surface}: sem 63% restante`).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: /^↻ 2h00$/ }), `${surface}: /^↻ 2h00$/`).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^sem$/ }), `${surface}: /^sem$/`).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^78%$/ }), `${surface}: /^78%$/`).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^22%$/ }), `${surface}: /^22%$/`).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /passou do pico|⚠/ }), `${surface}: aviso fora da faixa`).toBeUndefined()
     // Uma linha: medidores à esquerda e git + modelo encostados à direita.
     const band = await ui.find({ key: 'band' })

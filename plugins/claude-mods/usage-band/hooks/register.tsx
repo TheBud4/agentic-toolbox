@@ -261,7 +261,8 @@ export const register: Register = on => {
       </Box>
     )
 
-    // Medidores: contexto e janelas de uso, como bateria (barra cheia = sobra).
+    // Medidores: contexto e janelas de uso mostram o consumido (barra cheia e número alto = perigo),
+    // a mesma leitura dos avisos e do /context.
     const ctxSeg = m && m.contextPercent !== null && (
       <Box key="ctx" columnGap={1}>
         <Text dimColor>ctx</Text>
@@ -273,15 +274,15 @@ export const register: Register = on => {
     )
 
     const limitSegs = limits.map(l => {
-      const left = Math.max(0, 100 - l.percentUsed)
+      const used = Math.min(100, Math.max(0, l.percentUsed))
       const color = limitColor(l.percentUsed)
       const forecast = forecastOf(l, t)
       return (
         <Box key={l.kind} columnGap={1}>
           <Text dimColor>{LABEL[l.kind] ?? l.kind}</Text>
-          {meterBar(left, color)}
+          {meterBar(used, color)}
           <Text color={color} bold>
-            {Math.round(left)}%
+            {Math.round(used)}%
           </Text>
           {/* O ↻ é desenhado mais largo que a célula em várias fontes: o espaço depois dele evita que cubra o dígito. */}
           {l.resetsAt ? <Text dimColor>↻ {fmtDuration(Date.parse(l.resetsAt) - t)}</Text> : null}
