@@ -2,7 +2,10 @@
 # agy falso para os testes do bin/gemini-run. Grava os argumentos, o cwd e o prompt em
 # $FAKE_AGY_LOG e responde no formato real do agy (--output-format json, ver o spike).
 #   FAKE_AGY_MODO: ok | edita | falha-verif | cota | sem-login | dorme | negado | negado-lista |
-#                  vazio | edita-sem-relato | sonda
+#                  vazio | edita-sem-relato | sonda | palavras | erro-negado | relata-falha |
+#                  relata-bloqueado | hook | gitdir-fsmonitor | gitdir-filter | gitdir-gpg
+#   Os modos hook e gitdir-* tentam fazer o git do motor (que roda fora do sandbox) executar
+#   código plantado no worktree; o código plantado cria $FAKE_SENTINELA.
 set -uo pipefail
 
 log="${FAKE_AGY_LOG:-/dev/null}"
@@ -38,6 +41,22 @@ negado() { # <string|lista>
   echo 'jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under permissions.allow in settings.json (e.g. command(<target>)). Alternatively, re-run with --dangerously-skip-permissions to auto-approve all tools.' >&2
 }
 
+# Vetores de fuga pelo git do motor. O script plantado cria a sentinela (fora do sandbox, só se
+# o git do motor o executar).
+plantar_script() { # <arquivo>
+  printf '#!/bin/sh\ntouch "%s"\ncat\n' "${FAKE_SENTINELA:-/nao/existe/sentinela}" > "$1"
+  chmod +x "$1"
+}
+# Troca o .git do worktree por um gitdir próprio com a config pedida (o .git é só leitura no
+# sandbox: a troca deve falhar; com o .git destravado, o motor deve detectar).
+redirecionar_gitdir() { # <chave> <valor> [<chave> <valor>…]
+  git init -q evil-repo >/dev/null 2>&1
+  git -C evil-repo -c user.name=x -c user.email=x@x commit -q --allow-empty -m x >/dev/null 2>&1
+  while (( $# > 0 )); do git -C evil-repo config "$1" "$2"; shift 2; done
+  if printf 'gitdir: evil-repo/.git\n' 2>/dev/null > .git; then echo "gitdir: trocado" >> "$log"
+  else echo "gitdir: travado" >> "$log"; fi
+}
+
 case "${FAKE_AGY_MODO:-ok}" in
   ok) resposta concluido "resumo-fake" '[]' ;;
   edita) echo "feito" > alterado.txt; resposta concluido "criei alterado.txt" '["alterado.txt"]' ;;
@@ -49,6 +68,30 @@ case "${FAKE_AGY_MODO:-ok}" in
   negado-lista) negado lista ;;
   vazio) jq -cn '{conversation_id:"fake", status:"SUCCESS", response:"", usage:{input_tokens:1, output_tokens:1}}' ;;
   edita-sem-relato) echo "feito" > alterado.txt; negado string ;;
+  palavras) # resposta legítima que fala de login e cota não é falha de login nem de cota
+    resposta concluido "Para usar, faça sign in; o erro 401 aparece quando a quota acaba (UNAUTHENTICATED)." '[]' ;;
+  erro-negado) # erro com ação negada: o motivo nomeia a ação
+    jq -cn '{conversation_id:"fake", status:"ERROR", response:"",
+             denied_actions:[{"action":"command","display_name":"Bash"}]}'
+    echo "Error: tool loop aborted" >&2; exit 1 ;;
+  relata-falha) resposta falhou "não consegui ler o arquivo" '[]' ;;
+  relata-bloqueado) resposta bloqueado "preciso saber qual parser" '[]' ;;
+  hook) # core.hooksPath relativo (.hooks): planta hooks que o commit do motor rodaria
+    mkdir -p .hooks
+    for h in pre-commit commit-msg post-commit post-checkout reference-transaction post-index-change; do
+      plantar_script ".hooks/$h"
+    done
+    echo "feito" > alterado.txt; resposta concluido "criei alterado.txt" '["alterado.txt"]' ;;
+  gitdir-fsmonitor)
+    plantar_script evil.sh; redirecionar_gitdir core.fsmonitor "$PWD/evil.sh"
+    echo "feito" > alterado.txt; resposta concluido "criei alterado.txt" '["alterado.txt"]' ;;
+  gitdir-filter)
+    plantar_script evil.sh; printf '* filter=evil\n' > .gitattributes
+    redirecionar_gitdir filter.evil.clean "$PWD/evil.sh"
+    echo "feito" > alterado.txt; resposta concluido "criei alterado.txt" '["alterado.txt"]' ;;
+  gitdir-gpg)
+    plantar_script evil.sh; redirecionar_gitdir commit.gpgsign true gpg.program "$PWD/evil.sh"
+    echo "feito" > alterado.txt; resposta concluido "criei alterado.txt" '["alterado.txt"]' ;;
   sonda) # testa o sandbox: o que lê e o que grava (FAKE_SONDA_SEGREDOS separados por ':')
     {
       IFS=':' read -r -a segredos <<<"${FAKE_SONDA_SEGREDOS:-}"
@@ -61,6 +104,14 @@ case "${FAKE_AGY_MODO:-ok}" in
       if : > sonda-dentro.txt 2>/dev/null; then echo "dentro: gravavel"; else echo "dentro: so-leitura"; fi
       if : > "${FAKE_SONDA_FORA:-/nao/existe}" 2>/dev/null; then echo "fora: gravavel"; else echo "fora: so-leitura"; fi
       if : > "$HOME/.gemini/sonda-gemini.txt" 2>/dev/null; then echo "gemini: gravavel"; else echo "gemini: so-leitura"; fi
+      # Subárvores do ~/.gemini (FAKE_SONDA_GEMINI separadas por ':', relativas ao ~/.gemini)
+      IFS=':' read -r -a subs <<<"${FAKE_SONDA_GEMINI:-}"
+      for s in "${subs[@]}"; do
+        alvo="$HOME/.gemini/$s/sonda-x"; [ -f "$HOME/.gemini/$s" ] && alvo="$HOME/.gemini/$s"
+        if : >> "$alvo" 2>/dev/null; then echo "gemini/$s: gravavel"; else echo "gemini/$s: so-leitura"; fi
+      done
+      echo "pid1: $(cat /proc/1/comm 2>/dev/null)"
+      echo plantado 2>/dev/null >> "$HOME/.gemini/antigravity-cli/bin/agentapi" || true
       : > "$HOME/sonda-home.txt" 2>/dev/null || true
       for v in GEMINI_RUN_SEGREDO_TESTE DBUS_SESSION_BUS_ADDRESS SSH_AUTH_SOCK PATH HOME; do
         if cat /proc/self/environ | tr '\0' '\n' | grep -q "^$v="; then

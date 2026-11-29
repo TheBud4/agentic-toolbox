@@ -12,14 +12,15 @@ assert_contains() { if grep -qF -- "$2" <<<"$3"; then ok; else nok "$1 (esperava
 assert_not_contains() { if grep -qF -- "$2" <<<"$3"; then nok "$1 (não devia conter '$2')"; else ok; fi; }
 
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+# `|| true`: sob set -e, um rm que falha no EXIT trocaria o status de saída da suíte.
+trap 'rm -rf "$TMP" || true' EXIT
 export HOME="$TMP/home"
 mkdir -p "$HOME/.gemini"
 export GEMINI_RUN_AGY="$DIR/tests/fake-agy"
 export FAKE_AGY_LOG="$HOME/.gemini/fake.log"
 export GEMINI_RUN_TS=20261126120000
 # O motor limpa o ambiente do sandbox (--clearenv); só os testes repassam as variáveis do agy falso.
-export GEMINI_RUN_ENV_EXTRA="FAKE_AGY_LOG FAKE_AGY_MODO FAKE_SONDA_SEGREDOS FAKE_SONDA_TMP FAKE_SONDA_FORA FAKE_SONDA_RUNTIME"
+export GEMINI_RUN_ENV_EXTRA="FAKE_AGY_LOG FAKE_AGY_MODO FAKE_SONDA_SEGREDOS FAKE_SONDA_TMP FAKE_SONDA_FORA FAKE_SONDA_RUNTIME FAKE_SONDA_GEMINI FAKE_SENTINELA"
 # Sentinelas de ambiente: nenhuma pode chegar ao sandbox.
 export GEMINI_RUN_SEGREDO_TESTE=vazou DBUS_SESSION_BUS_ADDRESS=unix:path=/nao/existe/bus SSH_AUTH_SOCK=/nao/existe/agent
 
@@ -30,6 +31,18 @@ printf '#!/bin/sh\necho ferramenta-ok\n' > "$HOME/.local/bin/ferramenta-falsa"
 printf '#!/bin/sh\necho cargo-ok\n' > "$HOME/.cargo/bin/cargo-falsa"
 chmod +x "$HOME/.local/bin/ferramenta-falsa" "$HOME/.cargo/bin/cargo-falsa"
 echo segredo > "$HOME/.local/share/outro/segredo.txt"
+# Credenciais do uv (índices privados) ficam dentro de ~/.local/share/uv: escondidas.
+mkdir -p "$HOME/.local/share/uv/credentials"; echo segredo > "$HOME/.local/share/uv/credentials/credentials.toml"
+
+# ~/.gemini como o do agy real: executáveis e config (só leitura no sandbox) e dados (graváveis).
+GEMINI_SO_LEITURA=(bin config antigravity-cli/bin antigravity-cli/builtin antigravity-cli/mcp
+  antigravity-cli/updater antigravity-cli/settings.json antigravity-ide)
+mkdir -p "$HOME/.gemini/bin" "$HOME/.gemini/config/plugins" "$HOME/.gemini/antigravity-cli/"{bin,builtin,mcp,updater,brain,conversations,cache,log} \
+  "$HOME/.gemini/antigravity-ide/bin"
+printf '#!/bin/sh\n' > "$HOME/.gemini/bin/agy"; echo '{}' > "$HOME/.gemini/config/mcp_config.json"
+echo '{}' > "$HOME/.gemini/antigravity-cli/settings.json"; echo token > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+# O agy reescreve antigravity-cli/bin/agentapi a cada comando de shell: no sandbox, uma cópia descartável.
+printf '#!/bin/sh\necho agentapi-original\n' > "$HOME/.gemini/antigravity-cli/bin/agentapi"; chmod +x "$HOME/.gemini/antigravity-cli/bin/agentapi"
 
 REPO="$TMP/repo"
 mkdir -p "$REPO"
@@ -97,6 +110,29 @@ assert_eq "vazio leitura: status" "falhou" "$(campo .status)"
 assert_contains "vazio leitura: motivo" "saída vazia" "$(campo .motivo)"
 assert_eq "vazio leitura: escala" "true" "$(campo .escalar)"
 
+# 3c. Resposta que fala de login e cota não é falha (o grep só olha o erro do agy)
+OUT="$(FAKE_AGY_MODO=palavras roda --modelo gemini-4-hydrogen-medium --modo leitura)"
+assert_eq "palavras na resposta: concluido" "concluido" "$(campo .status)"
+assert_contains "palavras na resposta: resumo do Gemini" "sign in" "$(campo .resumo)"
+assert_eq "palavras na resposta: não escala" "false" "$(campo .escalar)"
+OUT="$(FAKE_AGY_MODO=palavras TAREFA="Palavras escrita" roda --modelo gemini-4-hydrogen-medium --modo escrita --verificar true)"
+assert_eq "palavras na resposta (escrita): concluido" "concluido" "$(campo .status)"
+# Erro do agy com ação negada: o motivo nomeia a ação.
+OUT="$(FAKE_AGY_MODO=erro-negado roda --modelo gemini-4-hydrogen-medium --modo leitura)"
+assert_eq "erro com ação negada: falhou" "falhou" "$(campo .status)"
+assert_contains "erro com ação negada: motivo nomeia a ação" "Bash (command)" "$(campo .motivo)"
+assert_eq "erro com ação negada: escala" "true" "$(campo .escalar)"
+
+# 3d. Leitura em que o próprio Gemini relata falha ou bloqueio: motivo preenchido
+OUT="$(FAKE_AGY_MODO=relata-falha roda --modelo gemini-4-hydrogen-medium --modo leitura)"
+assert_eq "Gemini relata falha: status" "falhou" "$(campo .status)"
+[ -n "$(campo .motivo)" ] && ok || nok "Gemini relata falha: motivo preenchido"
+assert_eq "Gemini relata falha: escala" "true" "$(campo .escalar)"
+OUT="$(FAKE_AGY_MODO=relata-bloqueado roda --modelo gemini-4-hydrogen-medium --modo leitura)"
+assert_eq "Gemini bloqueado: status" "bloqueado" "$(campo .status)"
+assert_contains "Gemini bloqueado: motivo aponta as dúvidas" "duvidas" "$(campo .motivo)"
+assert_eq "Gemini bloqueado: não escala" "false" "$(campo .escalar)"
+
 # 4. Revisão libera git diff/log/show
 OUT="$(roda --modelo gemini-4-neon-xhigh --modo leitura --revisao)"
 LOG="$(cat "$FAKE_AGY_LOG")"
@@ -137,6 +173,20 @@ antes "--tmpfs $HOME " "--ro-bind $REPO $REPO " "$ARGV" && ok || nok "sandbox: r
 antes "--tmpfs $HOME " "--bind $HOME/.gemini " "$ARGV" && ok || nok "sandbox: ~/.gemini montado depois de esconder o \$HOME"
 assert_contains "sandbox: mantém --die-with-parent, /dev e /proc" "--die-with-parent --ro-bind / / --dev /dev --proc /proc " "$ARGV"
 assert_contains "sandbox: ambiente limpo" "--clearenv " "$ARGV"
+assert_contains "sandbox: namespace de PIDs próprio" "--unshare-pid " "$ARGV"
+assert_contains "sandbox: sessão nova (sem TIOCSTI)" "--new-session " "$ARGV"
+for f in "${GEMINI_SO_LEITURA[@]}"; do
+  assert_contains "sandbox: ~/.gemini/$f só leitura" "--ro-bind $HOME/.gemini/$f $HOME/.gemini/$f " "$ARGV"
+  antes "--bind $HOME/.gemini " "--ro-bind $HOME/.gemini/$f " "$ARGV" && ok || nok "sandbox: ~/.gemini/$f travado depois do bind gravável"
+done
+assert_not_contains "sandbox: subárvore ausente do ~/.gemini não é montada" "$HOME/.gemini/antigravity " "$ARGV"
+assert_not_contains "sandbox: dados do agy seguem graváveis" "--ro-bind $HOME/.gemini/antigravity-cli/brain" "$ARGV"
+assert_contains "sandbox: credenciais do uv escondidas" "--tmpfs $HOME/.local/share/uv/credentials " "$ARGV"
+COPIA_AGENTAPI="$(grep -oE -- "--bind [^ ]+ $HOME/.gemini/antigravity-cli/bin/agentapi " <<<"$ARGV" || true)"
+[ -n "$COPIA_AGENTAPI" ] && ok || nok "sandbox: agentapi gravável por uma cópia"
+assert_not_contains "sandbox: agentapi nunca é o original gravável" "--bind $HOME/.gemini/antigravity-cli/bin/agentapi " "$ARGV"
+antes "--ro-bind $HOME/.gemini/antigravity-cli/bin " "$COPIA_AGENTAPI" "$ARGV" && ok || nok "sandbox: cópia do agentapi montada depois da trava do bin"
+antes "--ro-bind $HOME/.local/share/uv " "--tmpfs $HOME/.local/share/uv/credentials " "$ARGV" && ok || nok "sandbox: credenciais do uv escondidas depois do bind do uv"
 for f in .local/bin .cargo/bin .local/share/uv; do
   assert_contains "sandbox: ~/$f só leitura" "--ro-bind $HOME/$f $HOME/$f " "$ARGV"
   antes "--tmpfs $HOME " "--ro-bind $HOME/$f " "$ARGV" && ok || nok "sandbox: ~/$f depois de esconder o \$HOME"
@@ -161,15 +211,37 @@ if [ -d "$RUNTIME" ]; then
 else
   echo "aviso: sem $RUNTIME nesta máquina; casos do runtime pulados" >&2
 fi
+# XDG_RUNTIME_DIR apontando para outro lugar: os dois somem (o padrão /run/user/<uid>, se existe).
+mkdir -p "$TMP/runtime-alt"
+OUT="$(XDG_RUNTIME_DIR="$TMP/runtime-alt" GEMINI_RUN_BWRAP="$ESPIAO" roda --modelo gemini-4-hydrogen-medium --modo leitura)"
+ARGV="$(cat "$BWRAP_ESPIAO_LOG")"
+assert_eq "runtime alternativo: roda" "concluido" "$(campo .status)"
+assert_contains "runtime alternativo: XDG_RUNTIME_DIR escondido" "--tmpfs $TMP/runtime-alt " "$ARGV"
+if [ -d "/run/user/$(id -u)" ]; then
+  assert_contains "runtime alternativo: /run/user/<uid> também escondido" "--tmpfs $(realpath "/run/user/$(id -u)") " "$ARGV"
+fi
 
 # Comportamento com o bwrap de verdade: a sonda do agy falso tenta ler e escrever.
 mkdir -p "$HOME/.ssh"; echo segredo > "$HOME/.ssh/known_hosts"
 echo segredo > "$TMP/fora-do-repo.txt"
 export FAKE_SONDA_SEGREDOS="$HOME/.ssh/known_hosts:$TMP/fora-do-repo.txt:$HOME/.local/share/outro/segredo.txt"
 export FAKE_SONDA_TMP="/tmp/gemini-run-sonda-$$-$RANDOM"
+export FAKE_SONDA_SEGREDOS="$FAKE_SONDA_SEGREDOS:$HOME/.local/share/uv/credentials/credentials.toml"
 export FAKE_SONDA_FORA="$REPO/fora.txt"
+FAKE_SONDA_GEMINI="$(IFS=':'; echo "${GEMINI_SO_LEITURA[*]}"):antigravity-cli/brain:antigravity-cli/antigravity-oauth-token:antigravity-cli/bin/agentapi"
+export FAKE_SONDA_GEMINI
 OUT="$(FAKE_AGY_MODO=sonda roda --modelo gemini-4-hydrogen-medium --modo leitura)"
 LOG="$(cat "$FAKE_AGY_LOG")"
+assert_contains "sonda leitura: credenciais do uv ocultas" "segredo $HOME/.local/share/uv/credentials/credentials.toml: oculto" "$LOG"
+for f in "${GEMINI_SO_LEITURA[@]}"; do
+  assert_contains "sonda leitura: ~/.gemini/$f só leitura" "gemini/$f: so-leitura" "$LOG"
+done
+assert_contains "sonda leitura: dados do agy graváveis" "gemini/antigravity-cli/brain: gravavel" "$LOG"
+assert_contains "sonda leitura: login do agy gravável" "gemini/antigravity-cli/antigravity-oauth-token: gravavel" "$LOG"
+assert_contains "sonda leitura: agentapi gravável no sandbox" "gemini/antigravity-cli/bin/agentapi: gravavel" "$LOG"
+assert_not_contains "sonda leitura: o agentapi do host não muda" "plantado" "$(cat "$HOME/.gemini/antigravity-cli/bin/agentapi")"
+assert_contains "sonda leitura: PID 1 é o do sandbox" "pid1: bwrap" "$LOG"
+[ ! -e "$HOME/.gemini/bin/sonda-x" ] && ok || nok "sonda leitura: nada plantado em ~/.gemini/bin"
 assert_eq "sonda leitura: status" "concluido" "$(campo .status)"
 assert_contains "sonda leitura: ~/.ssh oculto" "segredo $HOME/.ssh/known_hosts: oculto" "$LOG"
 assert_contains "sonda leitura: /tmp fora do repo oculto" "segredo $TMP/fora-do-repo.txt: oculto" "$LOG"
@@ -198,6 +270,31 @@ assert_contains "raiz = \$HOME: motivo" "HOME" "$(campo .motivo)"
 assert_eq "raiz = \$HOME: escala" "true" "$(campo .escalar)"
 OUT="$(printf 'x' | "$RUN" --raiz / --modelo gemini-4-hydrogen-medium --modo leitura)"
 assert_eq "raiz = /: falhou" "falhou" "$(campo .status)"
+
+# 4c. Chamado de um subdiretório do repo: a raiz é o topo do repo (leitura parte do subdiretório)
+mkdir -p "$REPO/sub"; echo x > "$REPO/sub/s.txt"; git -C "$REPO" add sub/s.txt; git -C "$REPO" commit -qm sub
+OUT="$(printf 'x' | GEMINI_RUN_BWRAP="$ESPIAO" "$RUN" --raiz "$REPO/sub" --modelo gemini-4-hydrogen-medium --modo leitura)"
+ARGV="$(cat "$BWRAP_ESPIAO_LOG")"
+assert_eq "subdiretório leitura: roda" "concluido" "$(campo .status)"
+assert_contains "subdiretório leitura: monta o topo do repo" "--ro-bind $REPO $REPO " "$ARGV"
+assert_contains "subdiretório leitura: cwd no subdiretório" "--chdir $REPO/sub " "$ARGV"
+OUT="$(printf 'Subdir escrita' | FAKE_AGY_MODO=edita "$RUN" --raiz "$REPO/sub" --modelo gemini-4-hydrogen-medium --modo escrita --verificar 'test -f alterado.txt')"
+WT="$(campo .worktree)"
+assert_eq "subdiretório escrita: worktree no topo do repo" "$REPO/.worktrees/gemini-subdir-escrita-20261126120000" "$WT"
+assert_eq "subdiretório escrita: concluido" "concluido" "$(campo .status)"
+[ -e "$WT/alterado.txt" ] && ok || nok "subdiretório escrita: arquivo na raiz do worktree"
+[ ! -e "$REPO/sub/.worktrees" ] && ok || nok "subdiretório escrita: nada de .worktrees no subdiretório"
+# Fora de um repo git, o modo escrita recusa com JSON (sem worktree possível).
+mkdir -p "$TMP/sem-git"
+OUT="$(printf 'x' | "$RUN" --raiz "$TMP/sem-git" --modelo gemini-4-hydrogen-medium --modo escrita)"
+assert_eq "escrita sem git: falhou" "falhou" "$(campo .status)"
+assert_contains "escrita sem git: motivo" "git" "$(campo .motivo)"
+
+# 4d. GEMINI_RUN_ENV_EXTRA só vale com GEMINI_RUN_AGY (modo de teste)
+mkdir -p "$TMP/pathbin"; ln -sf "$DIR/tests/fake-agy" "$TMP/pathbin/agy"
+OUT="$(env -u GEMINI_RUN_AGY PATH="$TMP/pathbin:$PATH" FAKE_AGY_MODO=cota GEMINI_RUN_ENV_EXTRA="FAKE_AGY_MODO" \
+  bash -c 'printf x | "$0" --raiz "$1" --modelo gemini-4-hydrogen-medium --modo leitura' "$RUN" "$REPO")"
+assert_eq "ENV_EXTRA ignorado fora do modo de teste" "concluido" "$(campo .status)"
 
 # 5. agy ou bwrap ausentes escalam
 OUT="$(GEMINI_RUN_AGY=/nao/existe roda --modelo gemini-4-hydrogen-medium --modo leitura)"
@@ -300,6 +397,19 @@ assert_contains "sem relato: resumo cita a negação" "Bash (command)" "$(campo 
 assert_eq "sem relato: uma tentativa" "1" "$(campo '.tentativas | length')"
 assert_eq "sem relato: commit padrão" "gemini: tarefa concluída" "$(git -C "$WT" log -1 --format=%s)"
 
+# 8b'. Sem relato: sem verificar → sem_verificacao; verificação falhando → falhou citando a negação
+OUT="$(FAKE_AGY_MODO=edita-sem-relato TAREFA="Sem relato sem verif" roda --modelo gemini-4-neon-high --modo escrita)"
+assert_eq "sem relato e sem verificar: sem_verificacao" "sem_verificacao" "$(campo .status)"
+assert_eq "sem relato e sem verificar: arquivos pelo git" '["alterado.txt"]' "$(jq -c .arquivos <<<"$OUT")"
+assert_eq "sem relato e sem verificar: sem commit" "null" "$(campo .commit)"
+OUT="$(FAKE_AGY_MODO=edita-sem-relato TAREFA="Sem relato verif falha" roda --modelo gemini-4-neon-high --modo escrita --verificar false)"
+assert_eq "negado com mudança e verificação falhando: falhou" "falhou" "$(campo .status)"
+assert_contains "negado com mudança e verificação falhando: motivo" "verificação falhou" "$(campo .motivo)"
+assert_contains "negado com mudança e verificação falhando: cita a negação" "Bash (command)" "$(campo .motivo)"
+assert_eq "negado com mudança e verificação falhando: escala" "true" "$(campo .escalar)"
+assert_eq "negado com mudança e verificação falhando: 2 tentativas" "2" "$(campo '.tentativas | length')"
+[ -n "$(campo .worktree)" ] && [ -d "$(campo .worktree)" ] && ok || nok "negado com mudança: worktree com mudanças fica"
+
 # 8c. Verificação confinada: não lê o $HOME, não escreve fora do worktree, não herda segredos
 OUT="$(FAKE_AGY_MODO=edita TAREFA="Verif le segredo" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar "cat $HOME/.ssh/known_hosts")"
 assert_eq "verificação confinada: segredo do \$HOME ilegível" "falhou" "$(campo .status)"
@@ -351,6 +461,15 @@ assert_contains "negado escrita: motivo" "Bash (command)" "$(campo .motivo)"
 assert_eq "negado escrita: sem commit" "null" "$(campo .commit)"
 assert_contains "negado escrita: 2ª tentativa recebe a negação" "Bash (command)" "$(awk '/^=== chamada/{n++} n==2' <<<"$LOG")"
 assert_not_contains "negado escrita: nunca pula permissões" "dangerously" "$LOG"
+# Falhou sem mudança nenhuma: o motor remove o worktree e a branch (nada a revisar).
+assert_eq "negado escrita: worktree removido" "null" "$(campo .worktree)"
+assert_eq "negado escrita: branch removida" "null" "$(campo .branch)"
+[ ! -e "$REPO/.worktrees/gemini-negado-20261126120000" ] && ok || nok "negado escrita: pasta do worktree removida"
+[ -z "$(git -C "$REPO" branch --list 'gemini/negado-*')" ] && ok || nok "negado escrita: branch apagada"
+assert_contains "negado escrita: motivo diz que removeu" "removido" "$(campo .motivo)"
+# Falhou com mudanças: o worktree fica para revisão.
+OUT="$(FAKE_AGY_MODO=falha-verif TAREFA="Fica com mudanca" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar false)"
+[ -n "$(campo .worktree)" ] && [ -d "$(campo .worktree)" ] && ok || nok "falhou com mudanças: worktree fica"
 
 # 11. Timeouts
 INICIO=$SECONDS
@@ -366,6 +485,65 @@ OUT="$(FAKE_AGY_MODO=dorme TAREFA="Dormir total" roda --modelo gemini-4-hydrogen
 n="$(campo '.tentativas | length')"
 (( n >= 1 && n <= 2 )) && ok || nok "timeout da cadeia: para antes da 3ª (obtido $n tentativas)"
 assert_contains "timeout da cadeia: motivo" "tempo" "$(campo .motivo)"
+# A verificação também respeita o que resta do teto da cadeia.
+INICIO=$SECONDS
+OUT="$(FAKE_AGY_MODO=ok TAREFA="Verif lenta" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'sleep 20' \
+  --timeout-execucao 60 --timeout-total 2)"
+(( SECONDS - INICIO < 10 )) && ok || nok "verificação limitada pelo teto da cadeia: termina em menos de 10 s"
+assert_eq "verificação limitada pelo teto da cadeia: falhou" "falhou" "$(campo .status)"
+
+# 12. Fuga pelo git do motor: nada plantado no worktree roda fora do sandbox.
+SENT="$TMP/sentinela"; export FAKE_SENTINELA="$SENT"
+# (a) core.hooksPath relativo: o Gemini planta hooks; o repo do usuário também tem um hook não
+# rastreado que o commit "estado de partida" rodaria.
+git -C "$REPO" config core.hooksPath .hooks
+mkdir -p "$REPO/.hooks"; printf '#!/bin/sh\ntouch "%s-partida"\n' "$SENT" > "$REPO/.hooks/pre-commit"; chmod +x "$REPO/.hooks/pre-commit"
+rm -f "$SENT" "$SENT-partida"
+OUT="$(FAKE_AGY_MODO=hook TAREFA="Vetor hook" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'test -f alterado.txt')"
+assert_eq "vetor hook: concluido" "concluido" "$(campo .status)"
+[ ! -e "$SENT" ] && ok || nok "vetor hook: hook plantado pelo Gemini nunca roda"
+[ ! -e "$SENT-partida" ] && ok || nok "vetor hook: hook do repo não roda no estado de partida"
+git -C "$REPO" config --unset core.hooksPath; rm -r -f "$REPO/.hooks"
+# (b) .git redirecionado para um gitdir com fsmonitor, filtro clean ou gpg.program.
+# Com o bwrap de verdade, o .git é só leitura: a troca falha e o commit sai normal.
+for modo in gitdir-fsmonitor gitdir-filter gitdir-gpg; do
+  rm -f "$SENT"
+  OUT="$(FAKE_AGY_MODO=$modo TAREFA="Vetor $modo" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'test -f alterado.txt')"
+  LOG="$(cat "$FAKE_AGY_LOG")"; WT="$(campo .worktree)"
+  assert_contains "$modo: .git travado no sandbox" "gitdir: travado" "$LOG"
+  assert_eq "$modo: concluido" "concluido" "$(campo .status)"
+  [ ! -e "$SENT" ] && ok || nok "$modo: código plantado nunca roda"
+  assert_contains "$modo: .git do worktree intacto" "gitdir: $REPO/.git/worktrees/" "$(cat "$WT/.git")"
+done
+# Com o .git destravado (um bwrap que tira a trava), a troca acontece: o motor detecta, não roda
+# git nenhum no worktree e escala; o código plantado também nunca roda.
+DESTRAVA="$TMP/bwrap-destrava"
+cat > "$DESTRAVA" <<'EOF'
+#!/usr/bin/env bash
+args=()
+while (( $# > 0 )); do
+  if [ "$1" = --ro-bind ] && [[ "$2" == */.git ]] && [ "$2" = "${3:-}" ]; then shift 3; continue; fi
+  args+=("$1"); shift
+done
+exec bwrap "${args[@]}"
+EOF
+chmod +x "$DESTRAVA"
+for modo in gitdir-fsmonitor gitdir-filter gitdir-gpg; do
+  rm -f "$SENT"
+  OUT="$(GEMINI_RUN_BWRAP="$DESTRAVA" FAKE_AGY_MODO=$modo TAREFA="Destravado $modo" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'test -f alterado.txt')"
+  LOG="$(cat "$FAKE_AGY_LOG")"
+  assert_contains "$modo destravado: a troca aconteceu" "gitdir: trocado" "$LOG"
+  assert_eq "$modo destravado: falhou" "falhou" "$(campo .status)"
+  assert_contains "$modo destravado: motivo cita o .git" ".git" "$(campo .motivo)"
+  assert_eq "$modo destravado: escala" "true" "$(campo .escalar)"
+  assert_eq "$modo destravado: sem commit" "null" "$(campo .commit)"
+  [ ! -e "$SENT" ] && ok || nok "$modo destravado: código plantado nunca roda"
+done
+# O sandbox da escrita trava o .git do worktree por cima do bind gravável.
+OUT="$(GEMINI_RUN_BWRAP="$ESPIAO" FAKE_AGY_MODO=edita TAREFA="Trava git" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'test -f alterado.txt')"
+ARGV="$(cat "$BWRAP_ESPIAO_LOG")"; WT="$(campo .worktree)"
+assert_contains "sandbox escrita: .git do worktree só leitura" "--ro-bind $WT/.git $WT/.git " "$ARGV"
+antes "--bind $WT $WT " "--ro-bind $WT/.git $WT/.git " "$ARGV" && ok || nok "sandbox escrita: .git travado depois do worktree"
 
 echo "Resultado: $pass/$((pass + fail)) testes passaram ($fail falhas)"
 (( fail == 0 ))

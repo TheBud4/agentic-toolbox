@@ -9,12 +9,15 @@
 #
 # Sai 2 com uso errado; nos demais casos sai 0 e o resultado vai no campo "status".
 # Confinamento (bwrap), para o agy e para a verificação: disco só leitura, /tmp privado, $HOME e
-# /run/user/<uid> escondidos, ambiente limpo; voltam só a raiz do repo (só leitura), ~/.gemini
-# (dados do agy), o binário do agy e, no modo escrita, o worktree (gravável). Os comandos git do
-# motor rodam fora. Ver docs/superpowers/specs/2026-11-26-agy-spike.md e a spec do roteamento.
+# /run/user/<uid> escondidos, PIDs e sessão próprios, ambiente limpo; voltam só a raiz do repo
+# (só leitura), os dados do agy em ~/.gemini (executáveis e config dele só leitura), o binário do
+# agy e, no modo escrita, o worktree (gravável, com o .git só leitura). Os comandos git do motor
+# rodam fora, presos ao git-dir lido antes do agy e sem hooks, fsmonitor nem assinatura.
+# Ver docs/superpowers/specs/2026-11-26-agy-spike.md e a spec do roteamento.
 #
 # Env (testes): GEMINI_RUN_AGY (binário do agy), GEMINI_RUN_BWRAP (binário do bwrap),
-# GEMINI_RUN_TS (carimbo de tempo fixo), GEMINI_RUN_ENV_EXTRA (variáveis a mais no sandbox).
+# GEMINI_RUN_TS (carimbo de tempo fixo), GEMINI_RUN_ENV_EXTRA (variáveis a mais no sandbox; só
+# vale com GEMINI_RUN_AGY definido).
 set -euo pipefail
 
 AGY="${GEMINI_RUN_AGY:-agy}"
@@ -44,7 +47,13 @@ done
 [[ "$timeout_execucao" =~ ^[0-9]+$ && "$timeout_total" =~ ^[0-9]+$ ]] || uso
 tarefa="$(cat)"
 # Caminho físico: dentro do sandbox o $HOME some, e um symlink que passa por ele quebraria.
-raiz="$(cd "$raiz" && pwd -P)"
+# dir_trabalho é onde o modo leitura roda; a raiz é o topo do repo git que o contém (montado só
+# leitura e base do worktree no modo escrita), ou o próprio diretório fora de um repo.
+dir_trabalho="$(cd "$raiz" && pwd -P)"
+raiz="$dir_trabalho"
+if topo="$(git -C "$dir_trabalho" rev-parse --show-toplevel 2>/dev/null)" && [ -n "$topo" ]; then
+  raiz="$(cd "$topo" && pwd -P)"
+fi
 
 # Estado que vai para o JSON final.
 status="falhou"; motivo=""; resumo=""; arquivos='[]'; diffstat=""; worktree=""; branch=""; commit=""; base=""
@@ -118,7 +127,6 @@ montar_settings() { # <dir de trabalho> <pode escrever 0|1>
 montar_bwrap() { # <dir de trabalho> <pode escrever 0|1>
   local dir escreve="$2"
   dir="$(realpath "$1")"
-  mkdir -p "$HOME/.gemini"
   # A ordem importa: cada montagem cobre as anteriores no mesmo caminho.
   #  1. o sistema inteiro só leitura, com /dev e /proc próprios;
   #  2. /tmp privado e descartado (o run_command do agy cria /tmp/agy-plugin-cli-<n>);
@@ -131,27 +139,45 @@ montar_bwrap() { # <dir de trabalho> <pode escrever 0|1>
   #     (pode estar fora dessas pastas); a raiz só leitura e, no modo escrita, o worktree gravável
   #     por cima dela. A raiz vem depois do ~/.gemini para ficar só leitura mesmo se estiver dentro dele.
   # A raiz é montada mesmo fora do $HOME: se estiver em /tmp, o tmpfs do passo 2 a esconderia.
-  BW=("$BWRAP" --die-with-parent --ro-bind / / --dev /dev --proc /proc
+  #  6. no modo escrita, o .git do worktree volta só leitura por cima dele: trocá-lo por um
+  #     "gitdir: ./outro" faria o git do motor (fora do sandbox) ler config plantada.
+  # --unshare-pid: o agy não vê os processos do host, e matar o bwrap (timeout) mata todos os
+  # filhos dele; --new-session: sem terminal de controle, nada de TIOCSTI no terminal do Claude.
+  BW=("$BWRAP" --unshare-pid --new-session --die-with-parent --ro-bind / / --dev /dev --proc /proc
     --tmpfs /tmp --tmpfs "$HOME_REAL")
-  [ -n "$RUNTIME_REAL" ] && BW+=(--tmpfs "$RUNTIME_REAL")
-  local i
+  local i r
+  for r in "${RUNTIMES[@]}"; do BW+=(--tmpfs "$r"); done
   for (( i = 0; i < ${#FERRAMENTAS[@]}; i += 2 )); do
     BW+=(--ro-bind "${FERRAMENTAS[i]}" "${FERRAMENTAS[i + 1]}")
   done
-  BW+=(--bind "$(realpath "$HOME/.gemini")" "$HOME_REAL/.gemini"
-    --ro-bind "$AGY_REAL" "$AGY_REAL"
+  for r in "${ESCONDIDOS[@]}"; do BW+=(--tmpfs "$r"); done
+  BW+=(--bind "$GEMINI_REAL" "$HOME_REAL/.gemini")
+  for r in "${GEMINI_TRAVADOS[@]}"; do BW+=(--ro-bind "$GEMINI_REAL/$r" "$HOME_REAL/.gemini/$r"); done
+  for (( i = 0; i < ${#GEMINI_COPIAS[@]}; i += 2 )); do
+    BW+=(--bind "${GEMINI_COPIAS[i]}" "${GEMINI_COPIAS[i + 1]}")
+  done
+  BW+=(--ro-bind "$AGY_REAL" "$AGY_REAL"
     --ro-bind "$raiz" "$raiz")
-  [ "$escreve" = 1 ] && BW+=(--bind "$dir" "$dir")
+  if [ "$escreve" = 1 ]; then
+    BW+=(--bind "$dir" "$dir")
+    [ -e "$dir/.git" ] && BW+=(--ro-bind "$dir/.git" "$dir/.git")
+  fi
   BW+=("${AMBIENTE[@]}" --chdir "$dir")
+}
+
+# Segundos para a próxima execução (agy ou verificação): o teto de cada uma, limitado ao que
+# resta do teto da cadeia; no mínimo 1.
+limite_restante() {
+  local limite=$(( timeout_total - SECONDS ))
+  (( limite > timeout_execucao )) && limite=$timeout_execucao
+  (( limite < 1 )) && limite=1
+  echo "$limite"
 }
 
 # Roda o agy uma vez. Saída do agy em $saida_agy, stderr em $erro_agy, código em $codigo_agy.
 rodar_agy() { # <modelo> <dir de trabalho> <pode escrever 0|1> <prompt>
   local m="$1" dir="$2" escreve="$3" prompt="$4" modo_agy settings limite
-  # Cada execução respeita o próprio teto e o que resta do teto da cadeia.
-  limite=$(( timeout_total - SECONDS ))
-  (( limite > timeout_execucao )) && limite=$timeout_execucao
-  (( limite < 1 )) && limite=1
+  limite="$(limite_restante)"
   dir="$(realpath "$dir")"
   montar_bwrap "$dir" "$escreve"
   if [ "$escreve" = 1 ]; then modo_agy=accept-edits; else modo_agy=plan; fi
@@ -172,17 +198,23 @@ rodar_agy() { # <modelo> <dir de trabalho> <pode escrever 0|1> <prompt>
 # negado/vazio: o agy diz SUCCESS mas não devolve relato nem resposta. Acontece quando o Gemini
 # pede uma ferramenta que o modo headless não concede (ex.: Bash): a ação vai para denied_actions
 # e o stderr diz "no output produced". Não é sucesso.
+# Com exit 0 e SUCCESS, a resposta do Gemini nunca é lida como erro (ela pode falar de "sign in"
+# ou "quota"); cota e login só se procuram no stderr e no JSON do agy sem a resposta.
 classificar_falha() {
   if (( codigo_agy == 124 )); then echo tempo; return; fi
-  if grep -qiE 'exhausted your quota|RESOURCE_EXHAUSTED|MODEL_CAPACITY_EXHAUSTED|quota' <<<"$erro_agy$saida_agy"; then echo cota; return; fi
-  if grep -qiE 'UNAUTHENTICATED|\b401\b|sign in|not logged in' <<<"$erro_agy$saida_agy"; then echo login; return; fi
-  if (( codigo_agy != 0 )) || [ "$(jq -r '.status // empty' <<<"$saida_agy" 2>/dev/null)" != SUCCESS ]; then echo outra; return; fi
-  if [ "$(jq -r 'if .structured_output != null or ((.response // "") | tostring | length) > 0
-                 then "sim" else "nao" end' <<<"$saida_agy" 2>/dev/null)" != sim ]; then
-    if [ -n "$(acoes_negadas)" ] || grep -qi 'no output produced' <<<"$erro_agy"; then echo negado; else echo vazio; fi
-    return
+  if (( codigo_agy == 0 )) && [ "$(jq -r '.status // empty' <<<"$saida_agy" 2>/dev/null)" = SUCCESS ]; then
+    if [ "$(jq -r 'if .structured_output != null or ((.response // "") | tostring | length) > 0
+                   then "sim" else "nao" end' <<<"$saida_agy" 2>/dev/null)" != sim ]; then
+      if [ -n "$(acoes_negadas)" ] || grep -qi 'no output produced' <<<"$erro_agy"; then echo negado; else echo vazio; fi
+      return
+    fi
+    echo ok; return
   fi
-  echo ok
+  local erro
+  erro="$erro_agy"$'\n'"$(jq -c 'del(.response?, .structured_output?)' <<<"$saida_agy" 2>/dev/null || printf '%s' "$saida_agy")"
+  if grep -qiE 'exhausted your quota|RESOURCE_EXHAUSTED|MODEL_CAPACITY_EXHAUSTED|quota' <<<"$erro"; then echo cota; return; fi
+  if grep -qiE 'UNAUTHENTICATED|\b401\b|sign in|not logged in' <<<"$erro"; then echo login; return; fi
+  echo outra
 }
 
 # Ações negadas pelo agy, como "Bash (command), …". O agy já mandou denied_actions como lista e
@@ -206,6 +238,13 @@ motivo_sem_saida() { # <negado|vazio>
   else
     echo "o agy terminou sem relato nem resposta (saída vazia)"
   fi
+}
+
+# Motivo de uma falha "outra": código, fim do stderr e, se houver, as ações negadas.
+motivo_outra() {
+  local acoes
+  acoes="$(acoes_negadas)"
+  echo "agy falhou (código $codigo_agy): $(tail -n 3 <<<"$erro_agy" | tr '\n' ' ')${acoes:+; ações negadas: $acoes}"
 }
 
 # Lê o resultado estruturado (.structured_output) do JSON do agy.
@@ -239,18 +278,22 @@ AGY_REAL="$(realpath "$(command -v "$AGY")")"
 # O $HOME físico (em alguns sistemas /home é symlink para /var/home).
 HOME_REAL="$(realpath "$HOME")"
 # Montar uma raiz que é o $HOME ou o contém devolveria o $HOME inteiro ao agy.
-if [ "$HOME_REAL" = / ] || [ "$raiz" = "$HOME_REAL" ] || [ "$raiz" = / ] || [[ "$HOME_REAL/" == "$raiz/"* ]]; then
+contem_home() { [ "$HOME_REAL" = / ] || [ "$1" = "$HOME_REAL" ] || [ "$1" = / ] || [[ "$HOME_REAL/" == "$1/"* ]]; }
+# $HOME versionado (dotfiles): na leitura, monta só o diretório de trabalho em vez do repo inteiro.
+if [ "$modo" = leitura ] && contem_home "$raiz" && ! contem_home "$dir_trabalho"; then raiz="$dir_trabalho"; fi
+if contem_home "$raiz"; then
   motivo="raiz $raiz é o \$HOME ou o contém: o agy não pode ver o \$HOME inteiro; use a pasta do repo"
   escala=true; terminar
 fi
 # Diretório de runtime do usuário, escondido no sandbox (ver montar_bwrap). Só se existir: o / é
 # só leitura e o bwrap não conseguiria criar o ponto de montagem.
-RUNTIME_REAL=""
-dir_runtime="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-if [ -d "$dir_runtime" ]; then
-  RUNTIME_REAL="$(realpath "$dir_runtime")"
-  [ "$RUNTIME_REAL" = / ] && RUNTIME_REAL=""
-fi
+# O XDG_RUNTIME_DIR e o padrão /run/user/<uid>, os dois quando diferem.
+RUNTIMES=()
+for dir_runtime in "${XDG_RUNTIME_DIR:-}" "/run/user/$(id -u)"; do
+  [ -n "$dir_runtime" ] && [ -d "$dir_runtime" ] || continue
+  r="$(realpath "$dir_runtime")"
+  [ "$r" != / ] && [[ " ${RUNTIMES[*]} " != *" $r "* ]] && RUNTIMES+=("$r")
+done
 # Pastas de ferramentas do usuário no $HOME, montadas só leitura quando existem, para o agy e a
 # verificação acharem node, cargo, uv e afins: ~/.local/bin, ~/.nvm, ~/.cargo/bin e
 # ~/.local/share/uv (onde o uv guarda as ferramentas e os Pythons que linka em ~/.local/bin).
@@ -260,6 +303,30 @@ FERRAMENTAS=()
 for rel in .local/bin .nvm .cargo/bin .local/share/uv; do
   [ -d "$HOME/$rel" ] && FERRAMENTAS+=("$(realpath "$HOME/$rel")" "$HOME_REAL/$rel")
 done
+# Dentro delas, o que é segredo volta a sumir: as credenciais de índices do uv.
+ESCONDIDOS=()
+[ -d "$HOME/.local/share/uv/credentials" ] && ESCONDIDOS+=("$HOME_REAL/.local/share/uv/credentials")
+# ~/.gemini volta gravável (login, conversas, cache e logs do agy), mas o que nele é executável
+# ou config fica só leitura: o binário do updater (~/.gemini/bin), config e plugins, os bins, skills,
+# servidores MCP e settings do agy e o IDE. Tudo isso roda fora do sandbox depois (o agy que o
+# usuário chama à mão, o IDE); plantado daqui, seria uma fuga. Só monta o que existe (e não é symlink).
+mkdir -p "$HOME/.gemini"
+GEMINI_REAL="$(realpath "$HOME/.gemini")"
+GEMINI_TRAVADOS=()
+for rel in bin config antigravity-cli/bin antigravity-cli/builtin antigravity-cli/mcp antigravity-cli/updater \
+  antigravity-cli/settings.json antigravity-ide antigravity antigravity-backup; do
+  [ -e "$GEMINI_REAL/$rel" ] && [ ! -L "$GEMINI_REAL/$rel" ] && GEMINI_TRAVADOS+=("$rel")
+done
+# O agy reescreve antigravity-cli/bin/agentapi (o script que ele injeta no shell) a cada comando: no
+# sandbox ele grava numa cópia descartável montada por cima do bin travado; o original não muda.
+# Pares <cópia no host> <destino no sandbox>.
+GEMINI_COPIAS=(); DIR_COPIAS=""
+if [ -f "$GEMINI_REAL/antigravity-cli/bin/agentapi" ] && [ ! -L "$GEMINI_REAL/antigravity-cli/bin/agentapi" ]; then
+  DIR_COPIAS="$(mktemp -d)"
+  trap 'rm -r -f "$DIR_COPIAS"' EXIT
+  cp -p "$GEMINI_REAL/antigravity-cli/bin/agentapi" "$DIR_COPIAS/agentapi"
+  GEMINI_COPIAS+=("$DIR_COPIAS/agentapi" "$HOME_REAL/.gemini/antigravity-cli/bin/agentapi")
+fi
 dentro_de() { [ "$1" = "$2" ] || [[ "$1" == "$2/"* ]]; } # <caminho> <pasta>
 # Uma entrada do PATH serve no sandbox se for absoluta e estiver fora do $HOME ou numa pasta
 # montada (o bin da versão ativa do nvm entra assim, se estiver no PATH herdado).
@@ -291,7 +358,8 @@ done
 #   PATH (filtrado, ver PATH_SANDBOX), HOME, USER, LOGNAME: achar programas e o ~/.gemini; LANG, LANGUAGE, LC_*, TZ: idioma,
 #   codificação e fuso das saídas; TERM: ferramentas que olham o terminal; SHELL: o shell do
 #   run_command, se não estiver no $HOME escondido.
-# GEMINI_RUN_ENV_EXTRA (testes): nomes de variáveis a mais, separados por espaço.
+# GEMINI_RUN_ENV_EXTRA (testes): nomes de variáveis a mais, separados por espaço. Só vale com
+# GEMINI_RUN_AGY definido: fora dos testes, nada de fora entra no ambiente do sandbox.
 AMBIENTE=(--clearenv --setenv PATH "$PATH_SANDBOX")
 for v in $(compgen -e); do
   case "$v" in
@@ -299,9 +367,11 @@ for v in $(compgen -e); do
     SHELL) [[ "$(realpath "${!v}" 2>/dev/null || true)/" == "$HOME_REAL/"* ]] || AMBIENTE+=(--setenv "$v" "${!v}") ;;
   esac
 done
-for v in ${GEMINI_RUN_ENV_EXTRA:-}; do
-  [[ "$v" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [ -n "${!v+x}" ] && AMBIENTE+=(--setenv "$v" "${!v}")
-done
+if [ -n "${GEMINI_RUN_AGY:-}" ]; then
+  for v in ${GEMINI_RUN_ENV_EXTRA:-}; do
+    [[ "$v" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [ -n "${!v+x}" ] && AMBIENTE+=(--setenv "$v" "${!v}")
+  done
+fi
 
 # --- Modo leitura ------------------------------------------------------------
 prompt_leitura() {
@@ -312,18 +382,22 @@ prompt_leitura() {
 }
 
 if [ "$modo" = leitura ]; then
-  rodar_agy "$modelo" "$raiz" 0 "$(prompt_leitura)"
+  rodar_agy "$modelo" "$dir_trabalho" 0 "$(prompt_leitura)"
   falha="$(classificar_falha)"
   case "$falha" in
     ok)
       extrair_relato
       status="$(jq -r '.status // "concluido"' <<<"$relato" 2>/dev/null || echo concluido)"
-      [ "$status" = null ] && status=concluido ;;
+      [ "$status" = null ] && status=concluido
+      case "$status" in
+        falhou) motivo="o Gemini relatou falha: veja resumo e duvidas"; escala=true ;;
+        bloqueado) motivo="o Gemini parou: veja duvidas" ;;
+      esac ;;
     cota) motivo="cota do Gemini esgotada"; escala=true ;;
     login) motivo="agy sem login (rode agy e entre na conta)"; escala=true ;;
     tempo) motivo="tempo esgotado (${timeout_execucao}s)"; escala=true ;;
     negado|vazio) motivo="$(motivo_sem_saida "$falha")"; escala=true ;;
-    *) motivo="agy falhou (código $codigo_agy): $(tail -n 3 <<<"$erro_agy" | tr '\n' ' ')"; escala=true ;;
+    *) motivo="$(motivo_outra)"; escala=true ;;
   esac
   registrar_tentativa "$modelo" "$status"
   terminar
@@ -331,15 +405,26 @@ fi
 
 # --- Modo escrita -------------------------------------------------------------
 
-git_raiz() { git -C "$raiz" "$@"; }
+if ! git -C "$raiz" rev-parse --git-dir >/dev/null 2>&1; then
+  motivo="o modo escrita precisa de um repositório git (a raiz $raiz não é um)"; escala=true; terminar
+fi
+
+# Todo git do motor roda sem hooks, sem fsmonitor e sem assinatura: um core.hooksPath relativo
+# (husky, lefthook, o developing-harness) apontaria para arquivos que o Gemini edita no worktree.
+GIT_SEGURO=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false -c tag.gpgsign=false)
+git_raiz() { git -C "$raiz" "${GIT_SEGURO[@]}" "$@"; }
+# No worktree, o git-dir é o lido logo depois de criá-lo ($GITDIR), nunca o que o arquivo .git
+# disser depois do agy.
 git_wt() {
+  local -a id=()
   # Sem identidade configurada no repo, assina como gemini-run.
-  if [ -z "$(git -C "$worktree" config user.name || true)" ]; then
-    git -C "$worktree" -c user.name=gemini-run -c user.email=gemini-run@localhost "$@"
-  else
-    git -C "$worktree" "$@"
-  fi
+  [ -n "$(git -C "$worktree" --git-dir="$GITDIR" --work-tree="$worktree" config user.name || true)" ] \
+    || id=(-c user.name=gemini-run -c user.email=gemini-run@localhost)
+  git -C "$worktree" --git-dir="$GITDIR" --work-tree="$worktree" "${GIT_SEGURO[@]}" "${id[@]}" "$@"
 }
+GITDIR=""; dot_git_original=""; adulterado=0; erro_git=""
+# O .git do worktree mudou desde a criação? (só leitura no sandbox; isto é a segunda trava)
+git_adulterado() { [ -L "$worktree/.git" ] || [ "$(cat "$worktree/.git" 2>/dev/null || true)" != "$dot_git_original" ]; }
 
 slug_de() { # primeira linha da tarefa, em minúsculas ASCII, até 30 caracteres
   local s
@@ -363,17 +448,19 @@ preparar_worktree() {
     printf '.worktrees/\n' >> "$exclude"
   fi
   git_raiz worktree add -q -b "$branch" "$worktree" HEAD
+  GITDIR="$(git -C "$worktree" rev-parse --absolute-git-dir)"
+  dot_git_original="$(cat "$worktree/.git")"
   local patch
   patch="$(mktemp)"
-  git_raiz diff HEAD --binary > "$patch"
-  [ -s "$patch" ] && git -C "$worktree" apply --whitespace=nowarn "$patch"
+  git_raiz diff HEAD --binary --no-ext-diff --no-textconv > "$patch"
+  [ -s "$patch" ] && git_wt apply --whitespace=nowarn "$patch"
   rm -f "$patch"
   git_raiz ls-files -o --exclude-standard -z | tar -C "$raiz" --null -T - -cf - | tar -C "$worktree" -xf -
-  if [ -n "$(git -C "$worktree" status --porcelain)" ]; then
+  if [ -n "$(git_wt status --porcelain)" ]; then
     git_wt add -A
-    git_wt commit -q -m "gemini: estado de partida (mudanças não commitadas)"
+    git_wt commit -q --no-verify -m "gemini: estado de partida (mudanças não commitadas)"
   fi
-  base="$(git -C "$worktree" rev-parse HEAD)"
+  base="$(git_wt rev-parse HEAD)"
 }
 
 verificar_no_worktree() { # preenche $verificacao; devolve o código do comando
@@ -381,7 +468,7 @@ verificar_no_worktree() { # preenche $verificacao; devolve o código do comando
   set +e
   # No mesmo sandbox da escrita: só o worktree gravável, $HOME e runtime escondidos, ambiente limpo.
   montar_bwrap "$worktree" 1
-  saida="$(timeout "$timeout_execucao" "${BW[@]}" bash -c "$verificar" 2>&1)"
+  saida="$(timeout "$(limite_restante)" "${BW[@]}" bash -c "$verificar" 2>&1)"
   codigo=$?
   set -e
   verificacao="$(jq -cn --arg c "$verificar" --argjson e "$codigo" --arg u "$(tail -n 20 <<<"$saida")" \
@@ -390,10 +477,10 @@ verificar_no_worktree() { # preenche $verificacao; devolve o código do comando
 }
 
 # Arquivos e diffstat do trabalho do Gemini (contra a base), pelo git, não pelo relato.
-medir_mudancas() {
-  git_wt add -A
-  arquivos="$(git -C "$worktree" diff --cached --name-only "$base" | jq -Rsc 'split("\n") | map(select(. != ""))')"
-  diffstat="$(git -C "$worktree" diff --cached --stat "$base" | tail -n 1 | sed 's/^ *//')"
+medir_mudancas() { # devolve 1 (com o erro em $erro_git) se o git não conseguir indexar o worktree
+  if ! erro_git="$(git_wt add -A 2>&1)"; then erro_git="$(tail -n 2 <<<"$erro_git" | tr '\n' ' ')"; return 1; fi
+  arquivos="$(git_wt diff --cached --no-ext-diff --no-textconv --name-only "$base" | jq -Rsc 'split("\n") | map(select(. != ""))')"
+  diffstat="$(git_wt diff --cached --no-ext-diff --no-textconv --stat "$base" | tail -n 1 | sed 's/^ *//')"
 }
 
 prompt_escrita() {
@@ -422,8 +509,8 @@ executar_cadeia() {
   for m in "${modelos[@]}"; do
     max=1; (( primeiro )) && max=2
     if (( ! primeiro )); then
-      git -C "$worktree" reset -q --hard "$base"
-      git -C "$worktree" clean -fdq
+      git_wt reset -q --hard "$base"
+      git_wt clean -fdq
       falha_anterior=""
     fi
     primeiro=0
@@ -435,17 +522,25 @@ executar_cadeia() {
       prompt="$(prompt_escrita)"
       [ -n "$falha_anterior" ] && prompt="$prompt"$'\n\n'"A tentativa anterior falhou: $falha_anterior"$'\n'"Corrija a partir do estado atual do worktree."
       rodar_agy "$m" "$worktree" 1 "$prompt"
+      if git_adulterado; then
+        adulterado=1; status=falhou; escala=true; registrar_tentativa "$m" falhou
+        motivo="o arquivo .git do worktree foi alterado durante a execução: nenhum git rodou nele; não integre, descarte o worktree"
+        return
+      fi
       falha="$(classificar_falha)"
       case "$falha" in
         cota) motivo="cota do Gemini esgotada"; escala=true; registrar_tentativa "$m" falhou; return ;;
         login) motivo="agy sem login (rode agy e entre na conta)"; escala=true; registrar_tentativa "$m" falhou; return ;;
         tempo) motivo="tempo esgotado na execução do agy"; falha_anterior="(o agy não terminou a tempo)"
           registrar_tentativa "$m" falhou; continue ;;
-        outra) motivo="agy falhou (código $codigo_agy): $(tail -n 3 <<<"$erro_agy" | tr '\n' ' ')"
+        outra) motivo="$(motivo_outra)"
           falha_anterior="$motivo"; registrar_tentativa "$m" falhou; continue ;;
       esac
       extrair_relato
-      medir_mudancas
+      if ! medir_mudancas; then
+        status=falhou; escala=true; registrar_tentativa "$m" falhou
+        motivo="o git do motor não conseguiu indexar o worktree: $erro_git"; return
+      fi
       # Sem relato nem resposta: se o worktree mudou, o diff e a verificação decidem; senão, a
       # tentativa falhou e a próxima recebe a negação.
       sem_relato=""
@@ -470,8 +565,8 @@ executar_cadeia() {
         registrar_tentativa "$m" sem_verificacao; return
       fi
       if verificar_no_worktree; then
-        git_wt commit -q --allow-empty -m "gemini: ${resumo_gemini:-tarefa concluída}"
-        commit="$(git -C "$worktree" rev-parse HEAD)"
+        git_wt commit -q --no-verify --allow-empty -m "gemini: ${resumo_gemini:-tarefa concluída}"
+        commit="$(git_wt rev-parse HEAD)"
         status=concluido; motivo=""; escala=false; registrar_tentativa "$m" concluido; return
       fi
       motivo="verificação falhou${sem_relato:+ ($sem_relato)}"
@@ -482,6 +577,18 @@ executar_cadeia() {
   escala=true
 }
 
+# Falhou sem mudança nenhuma em relação à base: não há o que revisar; remove worktree e branch
+# para não acumularem. Com mudanças (ou .git adulterado), o worktree fica para o Claude olhar.
+limpar_se_vazio() {
+  [ "$status" = falhou ] && [ -n "$worktree" ] && (( ! adulterado )) || return 0
+  git_wt add -A >/dev/null 2>&1 || return 0
+  git_wt diff --cached --quiet --no-ext-diff "$base" || return 0
+  git_raiz worktree remove --force "$worktree" && git_raiz branch -q -D "$branch" || return 0
+  motivo="$motivo (worktree e branch removidos: nenhuma mudança)"
+  worktree=""; branch=""; base=""
+}
+
 preparar_worktree
 executar_cadeia
+limpar_se_vazio
 terminar

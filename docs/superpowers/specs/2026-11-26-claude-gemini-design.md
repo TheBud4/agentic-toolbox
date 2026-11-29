@@ -108,8 +108,8 @@ que travavam a sessão.
 - Pede saída `--output-format json --json-schema <schema>`, onde o schema exige: `status`
   (`concluido`/`bloqueado`/`falhou`), `resumo`, `arquivos` (lista), `comandos` (cmd + resultado), `duvidas`.
 - Depois do `agy`, no modo `escrita`: roda o comando de verificação ele mesmo; se passar, commita no
-  worktree (`gemini: <resumo>`, sem trailer de co-autoria, `git add` dos arquivos alterados); calcula
-  `git diff --stat` contra o ponto de partida.
+  worktree (`gemini: <resumo>`, sem trailer de co-autoria, `git add` dos arquivos alterados, sem hooks: ver a
+  revisão final); calcula `git diff --stat` contra o ponto de partida.
 - Saída (stdout, JSON): `modelo`, `modo`, `status`, `resumo`, `arquivos`, `diffstat`, `worktree`, `branch`,
   `commit`, `verificacao` (`cmd`, `exit`, `ultimas_linhas`), `relato_gemini` (o JSON do `agy`), `duvidas`,
   `escalar` (bool).
@@ -136,10 +136,11 @@ que travavam a sessão.
   Com o `$HOME` e o `/run/user/<uid>` escondidos e o ambiente limpo (2026-11-28/29, ver a decisão do portão), o
   Gemini **não** lê o resto do `$HOME` (`~/.ssh`, `~/.config`, tokens), o `/tmp` real, o bus do D-Bus, o ssh-agent,
   o gpg-agent nem os segredos do ambiente. **Lê**: o repo, `~/.gemini` (inclusive o token OAuth do próprio `agy`), as
-  pastas de ferramentas montadas (`~/.local/bin`, `~/.nvm`, `~/.cargo/bin`, `~/.local/share/uv`) e tudo o que o
-  `--ro-bind / /` deixa fora do `$HOME`: `/etc`, `/usr`, `/run/media/$USER`, `/mnt`, `/srv` e as homes de outros
-  usuários que o usuário puder ler. **Grava** só no worktree (na `escrita`) e em `~/.gemini`; o `/tmp` e o `$HOME`
-  do sandbox são tmpfs descartados. Seguem possíveis: `find -exec`/`rg --pre` dentro do sandbox, a rede (não
+  pastas de ferramentas montadas (`~/.local/bin`, `~/.nvm`, `~/.cargo/bin`, `~/.local/share/uv`, menos
+  `~/.local/share/uv/credentials`) e tudo o que o `--ro-bind / /` deixa fora do `$HOME`: `/etc`, `/usr`,
+  `/run/media/$USER`, `/mnt`, `/srv` e as homes de outros usuários que o usuário puder ler. **Grava** só no worktree
+  (na `escrita`, menos o `.git` dele) e nos dados do `agy` em `~/.gemini` (executáveis e config dele ficam só leitura,
+  ver a revisão final); o `/tmp` e o `$HOME` do sandbox são tmpfs descartados. Seguem possíveis: `find -exec`/`rg --pre` dentro do sandbox, a rede (não
   isolada) e, por ela, os sockets abstratos do host (ex.: o X11 em `@/tmp/.X11-unix/X0`).
 
 ### Mod (`subagent-routing`)
@@ -212,10 +213,12 @@ que travavam a sessão.
 ### Decisão do portão (usuário, 2026-11-26, depois do spike)
 
 O spike (`2026-11-26-agy-spike.md`) mostrou que o `agy` não confina a escrita sozinho. Escolhida a saída
-**`bwrap`**: o motor roda o `agy` (e, na `escrita`, a verificação) dentro de `bwrap --die-with-parent --ro-bind / /
---dev /dev --proc /proc --tmpfs /tmp --tmpfs $HOME --tmpfs /run/user/<uid> [--ro-bind <ferramenta> …] --bind ~/.gemini
-~/.gemini --ro-bind <agy> <agy> --ro-bind <raiz> <raiz> [--bind <worktree> <worktree>] --clearenv --setenv … --chdir
-<dir>` (modo `leitura`: sem nenhum `--bind` de escrita além de `~/.gemini`). Um argv só (`montar_bwrap`), para o
+**`bwrap`**: o motor roda o `agy` (e, na `escrita`, a verificação) dentro de `bwrap --unshare-pid --new-session
+--die-with-parent --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs $HOME --tmpfs /run/user/<uid>
+[--ro-bind <ferramenta> …] [--tmpfs ~/.local/share/uv/credentials] --bind ~/.gemini ~/.gemini [--ro-bind
+~/.gemini/<executável ou config> …] --ro-bind <agy> <agy> --ro-bind <raiz> <raiz> [--bind <worktree> <worktree>
+--ro-bind <worktree>/.git <worktree>/.git] --clearenv --setenv … --chdir <dir>` (modo `leitura`: sem nenhum `--bind`
+de escrita além dos dados do `agy` em `~/.gemini`). Um argv só (`montar_bwrap`), para o
 `agy` e a verificação; os comandos git do motor rodam fora.
 Endurecido em 2026-11-28 (decisão do usuário, após os testes reais de aceitação): o `/tmp` privado deixa o
 `run_command` do `agy` criar `/tmp/agy-plugin-cli-<n>` (com o `/` só leitura, ele falhava e nenhum comando de leitura
@@ -248,6 +251,46 @@ Correção de 2026-11-29 (revisão + decisão do usuário):
   `env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$(mktemp -d)" agy`. Só tirar `DBUS_SESSION_BUS_ADDRESS` não
   basta: o cliente cai em `$XDG_RUNTIME_DIR/bus` e grava no keyring. Sem esse login, o motor devolve
   `falhou`/`escalar` com "authentication required".
+
+Correção da revisão final da branch (2026-11-29, motor):
+- **Git do motor preso ao git-dir.** O motor lê `git rev-parse --absolute-git-dir` do worktree logo depois de criá-lo
+  e todo git posterior roda como `git --git-dir=<esse> --work-tree=<worktree> -c core.hooksPath=/dev/null
+  -c core.fsmonitor=false -c commit.gpgsign=false -c tag.gpgsign=false`, com `commit --no-verify`; o git na raiz
+  (`worktree add`, `diff`, `ls-files`) leva os mesmos `-c`. Motivo: o git do motor roda fora do sandbox, e um
+  `core.hooksPath` relativo (husky, lefthook, o próprio developing-harness) apontaria para hooks que o Gemini edita
+  no worktree; um `.git` trocado por `gitdir: ./outro` faria o git ler config plantada (`core.fsmonitor`,
+  `filter.*.clean` + `.gitattributes`, `gpg.program`). Duas travas a mais: o `.git` do worktree é montado só leitura
+  por cima do worktree gravável e, se mesmo assim mudar, o motor não roda git nenhum nele e devolve `falhou`,
+  `escalar: true` ("o arquivo .git do worktree foi alterado…"), mantendo o worktree para inspeção. Hooks do repo do
+  usuário também não rodam no commit "estado de partida". Se o git não conseguir indexar o worktree, `falhou` com o
+  erro (o motor nunca sai sem JSON).
+- **`~/.gemini` com executáveis e config só leitura** (decisão do usuário): `--ro-bind` por cima do bind gravável em
+  `bin` (o `agy` do updater), `config` (config, MCP e plugins), `antigravity-cli/bin`, `antigravity-cli/builtin`,
+  `antigravity-cli/mcp`, `antigravity-cli/updater`, `antigravity-cli/settings.json`, `antigravity-ide`, `antigravity`
+  e `antigravity-backup`, cada um só se existir (symlink não é montado). Tudo isso roda fora do sandbox depois (o
+  `agy` chamado à mão, o IDE). Gravável fica o resto: login (`antigravity-oauth-token`), conversas, cache, logs.
+  Achado na rodada real: o `agy` reescreve `antigravity-cli/bin/agentapi` (o script que ele injeta no shell) a cada
+  comando; com o `bin` travado, todo `run_command` falhava. Em vez de destravar o `bin` (os symlinks dele apontam
+  para scripts de plugins que rodam fora), o motor monta por cima só desse arquivo uma cópia descartável
+  (`mktemp`, apagada no fim): o `agy` grava nela e o original não muda. Sem `agentapi` no host (o `agy` nunca rodou
+  fora do sandbox), os comandos de shell falham no sandbox: rode o `agy` uma vez à mão.
+- **`--unshare-pid` e `--new-session`.** O Gemini não vê os processos do host e o timeout, ao matar o `bwrap`, mata
+  todos os filhos do `agy` e servidores que a verificação deixou; sem terminal de controle, nada de TIOCSTI.
+  O `XDG_RUNTIME_DIR` e o `/run/user/<uid>` viram tmpfs os dois, quando diferem; `~/.local/share/uv/credentials`
+  vira tmpfs se existir.
+- **Classificação de falhas.** Com exit 0 e `status: SUCCESS`, a resposta do Gemini decide `ok`/`negado`/`vazio`;
+  cota e login só se procuram no stderr e no JSON do `agy` sem `response`/`structured_output` (uma resposta que fala
+  de "sign in" ou "quota" não é falha). Falha `outra` com `denied_actions` nomeia a ação no `motivo`. Na `leitura`, o
+  Gemini relatando `falhou` dá `motivo` e `escalar: true`; `bloqueado` dá `motivo` ("veja duvidas").
+- **Raiz.** A raiz é o topo do repo git (`git rev-parse --show-toplevel`) que contém o diretório de onde o motor foi
+  chamado: é o que se monta só leitura e a base do worktree. A `leitura` roda (`cwd`, `read_file`) no diretório de
+  chamada; a `escrita` e a verificação, na raiz do worktree. Com o `$HOME` versionado (dotfiles), a `leitura` monta só
+  o diretório de chamada; a `escrita` recusa. Fora de um repo git, a `escrita` devolve `falhou`/`escalar`.
+- **Verificação** limitada a `min(timeout por execução, o que resta do teto da cadeia)`, como o `agy`.
+- **Worktree vazio removido.** Execução de `escrita` que termina `falhou` sem nenhuma mudança em relação à base
+  (cota, login, ação negada sem edição, tempo sem edição) remove o worktree e a branch (`worktree`, `branch` e `base`
+  saem `null`; o `motivo` diz "worktree e branch removidos"). Com mudanças, o worktree fica para o Claude olhar.
+- **`GEMINI_RUN_ENV_EXTRA`** só vale com `GEMINI_RUN_AGY` definido (modo de teste).
 
 No `--settings`, `allow` de `read_file`/`write_file` com alvo **diretório** (sem `**`).
 Sem camada de `deny`: como `deny` casa por prefixo e vence o `allow`, negar a raiz do repo ou o `$HOME`
