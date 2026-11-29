@@ -39,6 +39,13 @@ describe('policyText', () => {
     expect(text).toContain('JSON')
   })
 
+  test('política explica o base e como integrar sem o commit de partida', () => {
+    const text = policyText(DEFAULT_CONFIG)
+    expect(text).toContain('`base`')
+    expect(text).toContain('git diff <base> <commit> | git apply')
+    expect(text).toContain('git cherry-pick <base>..<commit>')
+  })
+
   test('política manda pôr #claude e #revisao na primeira linha', () => {
     const text = policyText(DEFAULT_CONFIG)
     expect(text).toContain('#claude na primeira linha')

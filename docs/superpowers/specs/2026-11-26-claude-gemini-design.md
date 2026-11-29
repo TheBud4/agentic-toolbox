@@ -26,7 +26,8 @@ que travavam a sessão.
    | `maximo` | Claude `opus`/`max` (nativo) |
 
 3. Escalonamento: tarefa de escrita que falha 2 vezes no mesmo modelo sobe: Hydrogen → `gemini-4-neon-high`
-   → Claude `opus`/`high`.
+   → Claude. *(Substituído pela decisão 7: esgotada a cadeia Gemini, o Claude delega de novo com `#claude`, que vai ao
+   Claude do mesmo nível — `claudeFallback`, padrão `sonnet`/`high` no `medio` —, não sempre ao `opus`.)*
 4. Execução isolada: tarefa que escreve roda num worktree próprio, com permissão de editar só ali e de rodar
    só o comando de verificação. Tarefa de leitura roda na raiz, só leitura.
 5. Entrega estruturada (JSON) e verificação independente: o script re-roda a verificação depois do Gemini;
@@ -85,20 +86,21 @@ que travavam a sessão.
 2. O hook `tool.call` do `subagent-routing` roda o `decide()` atual (tag → force → escolha do principal →
    classificador → eco/boost → limites) e obtém um nível.
 3. Se o alvo do nível é Claude, segue como hoje (reescreve `model`/`effort`).
-4. Se o alvo é Gemini, o hook reescreve a chamada para o tipo de subagente **ponte**
-   `subagent-routing:gemini` (modelo `haiku`, effort `low`), com o prompt original envolvido num cabeçalho:
-   modelo Gemini, modo (`escrita` ou `leitura`), comando de verificação (se houver) e o `subagent_type`
-   original. Agentes da lista `readOnlyAgents` (ex.: `Explore`) viram modo `leitura`; os demais, `escrita`.
-5. A ponte só pode chamar a ferramenta `mcp__subagent-routing__gemini_run`. Ela repassa o cabeçalho e a
-   tarefa, espera o resultado e devolve um resumo curto + o JSON do motor como resposta do subagente.
+4. Se o alvo é Gemini (tipo em `geminiAgents`, sem `#claude`, sem `isolation`, Gemini não desligado), o hook
+   guarda a chamada (modelo Gemini, modo, verificação, cadeia, revisão) e a tarefa sob um id e reescreve a chamada
+   para o tipo de subagente **ponte** `subagent-routing:gemini` (modelo `haiku`, effort `low`), com o prompt
+   `<gemini-run>\nid: <id>\n</gemini-run>` + a tarefa (só para referência). O modo vem da decisão 2 (verbos de
+   escrita ou linha `verificar:`; agentes de `readOnlyAgents` sempre `leitura`), não do tipo do agente.
+5. A ponte só pode chamar a ferramenta `mcp__subagent-routing__gemini_run`. Ela repassa só o id, espera o
+   resultado e devolve um resumo curto + o JSON do motor como resposta do subagente.
 6. O hook `tool.call` da ferramenta `gemini_run` chama o motor `bin/gemini-run` com `$.process.spawn`
    (timeout padrão 20 min, configurável) e responde com o JSON dele.
 7. O Claude recebe o aviso de subagente concluído, lê o JSON e decide: integrar, pedir correção ou escalar.
 
 ### Motor `bin/gemini-run` (bash, dentro de `plugins/claude-mods/subagent-routing/`)
 
-- Entrada: `--modelo <id> --modo escrita|leitura [--verificar "<cmd>"] [--raiz <repo>] [--timeout <s>]`;
-  a tarefa vem no stdin. Recusa modelo fora da lista permitida (Hydrogen, Neon, Carbon por config;
+- Entrada: `--modelo <id> --modo escrita|leitura [--verificar "<cmd>"] [--raiz <dir>] [--escalar <id>[,<id>…]]
+  [--revisao] [--timeout-execucao <s>] [--timeout-total <s>]`; a tarefa vem no stdin. Recusa modelo fora da lista permitida (Hydrogen, Neon, Carbon por config;
   nunca Flash/Argon/GPT-OSS).
 - Modo `escrita`: cria um worktree em `<raiz>/.worktrees/gemini-<slug>-<timestamp>` numa branch
   `gemini/<slug>-<timestamp>` a partir do `HEAD` atual; roda o `agy` com `cwd` nesse worktree,
@@ -110,9 +112,12 @@ que travavam a sessão.
 - Depois do `agy`, no modo `escrita`: roda o comando de verificação ele mesmo; se passar, commita no
   worktree (`gemini: <resumo>`, sem trailer de co-autoria, `git add` dos arquivos alterados, sem hooks: ver a
   revisão final); calcula `git diff --stat` contra o ponto de partida.
-- Saída (stdout, JSON): `modelo`, `modo`, `status`, `resumo`, `arquivos`, `diffstat`, `worktree`, `branch`,
-  `commit`, `verificacao` (`cmd`, `exit`, `ultimas_linhas`), `relato_gemini` (o JSON do `agy`), `duvidas`,
-  `escalar` (bool).
+- Saída (stdout, JSON): `modelo`, `modo`, `status` (`concluido`/`bloqueado`/`falhou`/`sem_verificacao`), `motivo`,
+  `resumo`, `arquivos`, `diffstat`, `worktree`, `branch`, `commit`, `base` (commit de partida; com estado sujo, o
+  commit "estado de partida": integrar com `git diff <base> <commit> | git apply` ou
+  `git cherry-pick <base>..<commit>`, nunca o commit de partida), `verificacao` (`cmd`, `exit`, `ultimas_linhas`),
+  `relato_gemini` (o `.structured_output` do `agy`), `duvidas`, `escalar` (bool), `tentativas` (modelo e status de
+  cada execução). Só a primeira linha `verificar:` do prompt vale.
 - Escalonamento dentro do motor: com `--escalar`, se a verificação falhar 2 vezes no modelo atual (2ª
   tentativa recebe a saída da falha), tenta o próximo da cadeia Gemini; esgotada a cadeia, devolve
   `escalar: true` para o Claude seguir com `opus`.
@@ -150,13 +155,16 @@ que travavam a sessão.
   Claude (migração em `mergeConfig`).
 - `/route set <nível> <alvo>` aceita `haiku/high` (Claude) ou `gemini-4-neon-high` (Gemini); recusa modelo
   excluído com mensagem que diz por quê.
-- Cadeia de escalonamento configurável (`/route escalar ...`), padrão Hydrogen → Neon high → Claude opus.
-- `session.start`: registra a ferramenta `gemini_run` e o tipo `subagent-routing:gemini`.
+- Cadeia de escalonamento configurável (`/route escalar ...`), padrão Hydrogen → Neon high; esgotada, `escalar: true`
+  e o Claude delega de novo com `#claude` (Claude do mesmo nível, decisão 7).
+- `session.start`: registra a ferramenta `gemini_run` e o tipo `subagent-routing:gemini` e confere `agy` e `bwrap`
+  (ver a revisão final: Gemini desligado quando indisponível).
 - Política no prompt (`policyText`): explica que alguns níveis rodam no Gemini, que o resultado chega como
   JSON do motor, que mudanças ficam no worktree/branch indicado e devem ser revisadas antes de integrar,
-  e o que fazer com `escalar: true` (delegar de novo com `#claude`, que vai ao `opus`/`high`).
-- Segunda opinião: tag `#revisao` no prompt de uma delegação (ou `/route revisao`) manda a tarefa ao
-  `gemini-4-neon-xhigh` em modo `leitura`; o resultado são achados, não mudanças.
+  e o que fazer com `escalar: true` (delegar de novo com `#claude`, que vai ao Claude do mesmo nível, decisão 7), e
+  como integrar a partir do `base`.
+- Segunda opinião: tag `#revisao` na primeira linha do prompt de uma delegação manda a tarefa ao
+  `gemini-4-neon-xhigh` em modo `leitura`; o resultado são achados, não mudanças. (Sem `/route revisao`: decisão 5.)
 - Toast/status mostram o provedor (`→ gemini-4-hydrogen-high · "…" · principal`).
 
 ### Decisões tomadas depois da revisão do construtor (calls do Claude, para o usuário conferir)
@@ -170,7 +178,8 @@ que travavam a sessão.
    `git diff HEAD` (com binários) e copia os não rastreados (exceto ignorados) para dentro do worktree, como
    foi feito à mão nesta sessão. Branches Gemini ainda não integradas não entram: a política manda o Claude
    integrar antes de delegar algo que dependa delas. O modo vem de `editsFiles()` (verbos de escrita), não do
-   tipo do agente: delegação sem verbo de escrita vira `leitura`, mesmo num `general-purpose`.
+   tipo do agente: delegação sem verbo de escrita vira `leitura`, mesmo num `general-purpose` (desde a revisão
+   final, a linha `verificar:` também torna a delegação de escrita, fora de `readOnlyAgents`).
 3. **Quem pode ir para o Gemini.** Lista `geminiAgents` (editável em `/route`), padrão: `general-purpose`,
    `Explore`, `Plan`. Agentes especializados (`web-fetch`, `claude-code-guide`, `codex:*`,
    `statusline-setup`, agentes de plugin, agentes do usuário como `auditor`) ficam no Claude: a ponte não
@@ -330,6 +339,8 @@ quando a cota acaba. O desenho do motor se ajusta ao que o spike mostrar.
 
 - Formato exato do cabeçalho entre hook, ponte e motor; nomes internos; layout do JSON além dos campos
   listados.
-- Limpeza de worktrees antigos do Gemini (manter os não integrados; remover os já mesclados).
+- Limpeza de worktrees antigos do Gemini (manter os não integrados; remover os já mesclados). *(Em parte feito na
+  revisão final: o motor remove sozinho o worktree de uma execução `falhou` sem mudança; os demais o Claude remove
+  depois de integrar ou descartar, como a política pede.)*
 - Testes: o motor com um `agy` falso no PATH (respostas fixas, edita um arquivo, falha de propósito); o mod
   com `claude-code/testing` (decisão por provedor, reescrita para a ponte, migração de config, `/route`).

@@ -17,23 +17,26 @@ Com alvo Claude (`#claude`, nível `maximo`, tipo de agente fora de `geminiAgent
 valem `haiku/high`, `sonnet/high` e `opus/high` para `leve`, `medio` e `pesado`
 (`claudeFallback`). Configs salvas sem `provider` continuam valendo como Claude.
 
-Tags na delegação (no prompt do `Agent`, removidas antes de executar):
-`#claude` manda a tarefa ao Claude do mesmo nível (o aviso mostra ` · #claude`);
-`#revisao` manda a tarefa ao `gemini-4-neon-xhigh` em modo `leitura`; e uma linha
-``verificar: `<cmd>` `` define o comando que prova a tarefa de escrita. Só
-`general-purpose`, `Explore` e `Plan` (`geminiAgents`) vão ao Gemini; escrita ou
-leitura vem dos verbos de escrita, e a cadeia de escalonamento
-(padrão `gemini-4-neon-high`) só vale na escrita. Modelos recusados sempre: qualquer
+Tags na delegação (no prompt do `Agent`, removidas antes de executar; só contam na
+primeira linha não vazia ou numa linha só delas, nunca no meio do texto nem em bloco
+de código): `#claude` manda a tarefa ao Claude do mesmo nível (o aviso mostra
+` · #claude`); `#revisao` manda a tarefa ao `gemini-4-neon-xhigh` em modo `leitura`; e
+uma linha ``verificar: `<cmd>` `` define o comando que prova a tarefa de escrita (só a
+primeira linha `verificar:` vale). Só `general-purpose`, `Explore` e `Plan`
+(`geminiAgents`) vão ao Gemini; escrita ou leitura vem dos verbos de escrita ou da
+linha `verificar:`, e a cadeia de escalonamento (padrão `gemini-4-neon-high`) só vale
+na escrita. Chamada com `isolation` fica no Claude. Modelos recusados sempre: qualquer
 Flash (em descontinuação), `gemini-4-argon-*` e `gpt-oss-*` (saem do Antigravity em
 30/11/2026). Timeouts padrão: 20 min por execução, 60 min pela cadeia.
 
-Como roda no Gemini: o hook troca a chamada `Agent` pelo subagente ponte
-`subagent-routing:gemini` (Haiku, `low`), que chama a ferramenta
-`mcp__subagent-routing__gemini_run` uma vez; o mod roda `bin/gemini-run` (argv sem
-shell, o comando de verificação chega intacto) e devolve o JSON do motor. `agy`
-ausente, sem login, motor ausente ou saída inválida chegam ao Claude como JSON com
-`escalar: true` e o motivo. `#revisao` digitado pelo usuário vale para as delegações
-do turno, como as tags de nível.
+Como roda no Gemini: o hook guarda a delegação sob um id e troca a chamada `Agent`
+pelo subagente ponte `subagent-routing:gemini` (Haiku, `low`), que chama a ferramenta
+`mcp__subagent-routing__gemini_run` uma vez, só com o id; o mod roda `bin/gemini-run`
+com a delegação guardada (argv sem shell, o comando de verificação chega intacto) e
+devolve o JSON do motor. Id desconhecido (por exemplo, o mod recarregou no meio da
+delegação), `agy` ausente, sem login, motor ausente ou saída inválida chegam ao Claude
+como JSON com `escalar: true` e o motivo. `#revisao` digitado pelo usuário vale para as
+delegações do turno, como as tags de nível, com a mesma regra da primeira linha.
 
 Ordem de decisão: tag no prompt (`#leve`, `#medio`, `#pesado`, `#max`), depois
 `/route force`, depois a escolha do modelo principal, depois o classificador Haiku.
@@ -46,12 +49,21 @@ são roteados.
 
 ## Requisitos do provedor Gemini
 
-- `agy` (Antigravity CLI) instalado e com login feito.
+- `agy` (Antigravity CLI) instalado e com login feito (ver Login, abaixo), rodado ao
+  menos uma vez fora do sandbox (ele cria `~/.gemini/antigravity-cli/bin/agentapi`).
 - `bwrap` (bubblewrap). Só Linux.
+- `jq`, `git` e `timeout` (coreutils), usados pelo motor.
+- Modo escrita: a pasta precisa estar num repositório git.
 
 Sem eles a delegação não quebra: o motor devolve JSON com `escalar: true` e o
 motivo, e o Claude assume a tarefa. Login ausente ou cota esgotada escalam direto,
 sem tentar outro modelo Gemini.
+
+Gemini desligado: se a ponte não registrou ou se `agy`/`bwrap` faltam no início da
+sessão, ou se o motor responde cota esgotada, sem login, `agy` ausente ou `bwrap`
+ausente, as delegações que iriam ao Gemini vão ao Claude do nível, com um aviso só.
+Cota desliga por 1 hora; os outros casos, até o fim da sessão (um reload que encontra
+`agy` e `bwrap` religa o que o início desligou).
 
 ## Cadeia de modelos e tempos
 
@@ -68,14 +80,22 @@ O `agy` roda dentro do `bwrap`, e a verificação da escrita também, com as mes
 - o `$HOME` e o `/run/user/<uid>` ficam escondidos (sem bus do D-Bus, ssh-agent nem gpg-agent);
 - o ambiente é limpo: só `PATH`, `HOME`, `USER`, `LOGNAME`, idioma, `TERM`, `TZ` e `SHELL`.
 
+- PIDs e sessão próprios (`--unshare-pid`, `--new-session`): o Gemini não vê os processos do host, o timeout mata
+  todos os filhos do `agy` e da verificação, e não há terminal de controle (TIOCSTI).
+
 Do `$HOME` voltam só:
 
-- o repo, somente leitura;
-- `~/.gemini`, leitura e escrita;
+- o repo (o topo do repositório git), somente leitura;
+- os dados do `agy` em `~/.gemini` (login, conversas, cache, logs), leitura e escrita; os executáveis e a config dele
+  (`bin`, `config`, `antigravity-cli/{bin,builtin,mcp,updater,settings.json}`, `antigravity-ide`, `antigravity`,
+  `antigravity-backup`) ficam somente leitura, porque rodam fora do sandbox depois. O `agentapi` que o `agy` reescreve
+  a cada comando vai para uma cópia descartável;
 - o binário do `agy`;
-- as ferramentas `~/.local/bin`, `~/.nvm`, `~/.cargo/bin` e `~/.local/share/uv`, somente leitura.
+- as ferramentas `~/.local/bin`, `~/.nvm`, `~/.cargo/bin` e `~/.local/share/uv` (menos `credentials/`), somente
+  leitura.
 
-Na escrita, só o worktree é gravável. Comandos de shell liberados: `ls`, `find`, `grep`, `rg`, `wc`, `head`, `tail`,
+Na escrita, só o worktree é gravável, e o `.git` dele não. Os comandos git do motor rodam fora do sandbox, mas presos
+ao git-dir lido antes do `agy` e sem hooks, fsmonitor nem assinatura: nada que o Gemini plante no worktree roda fora. Comandos de shell liberados: `ls`, `find`, `grep`, `rg`, `wc`, `head`, `tail`,
 `cat`, `git ls-files`, `git grep`; com `#revisao`, também `git diff`, `git log` e `git show`; e, na escrita, o
 comando de `verificar:`.
 
@@ -89,23 +109,42 @@ env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$(mktemp -d)" agy
 Limites conhecidos:
 
 - a rede fica aberta, e com ela os sockets abstratos do host;
+- o bus de sistema do D-Bus (`/run/dbus/system_bus_socket`) continua alcançável: o resto do `/run` fica visível
+  porque o `/etc/resolv.conf` aponta para lá;
 - `find -exec` e `rg --pre` funcionam dentro do sandbox;
-- `~/.gemini` é gravável;
-- fora do `$HOME` continuam legíveis `/etc`, `/usr`, `/run/media/$USER`, `/mnt` e `/srv`;
+- os dados do `agy` em `~/.gemini` são graváveis e legíveis, inclusive o token OAuth dele;
+- fora do `$HOME` continuam legíveis `/etc`, `/usr`, `/run/media/$USER`, `/mnt`, `/srv` e as homes de outros
+  usuários que você puder ler;
 - a verificação só acha ferramentas do sistema e das quatro pastas acima: pnpm, bun, go, flutter e `~/bin` ficam
   de fora. O bin do nvm só entra se a versão ativa estiver no `PATH`.
 
 ## Worktrees da escrita
 
 Cada tarefa de escrita roda em `<repo>/.worktrees/gemini-<slug>-<timestamp>`, na
-branch `gemini/<slug>-<timestamp>` (`.worktrees/` entra em `.git/info/exclude`). O
-motor commita o resultado nessa branch; o repo principal não muda. O Claude revisa
-o diff, integra (`git merge` ou `git cherry-pick`) e limpa:
+branch `gemini/<slug>-<timestamp>` (`.worktrees/` entra em `.git/info/exclude`), no
+topo do repositório mesmo que o Claude esteja num subdiretório. O motor commita o
+resultado nessa branch; o repo principal não muda.
+
+Com mudanças não commitadas na raiz, o worktree parte delas: o motor as commita
+primeiro como "gemini: estado de partida", e esse commit é o `base` do JSON. Nesse
+caso, integre só o trabalho do Gemini, nunca o commit de partida (que repetiria o que
+já está na sua árvore):
+
+```
+git diff <base> <commit> | git apply      # ou: git cherry-pick <base>..<commit>
+```
+
+Sem mudanças não commitadas na partida, o `base` é o próprio `HEAD` de onde o worktree
+saiu, e `git merge` ou `git cherry-pick <commit>` servem. Depois, limpe:
 
 ```
 git worktree remove <caminho>
 git branch -D <branch>
 ```
+
+Execução que termina `falhou` sem nenhuma mudança (cota, login, ação negada sem
+edição) já remove o worktree e a branch sozinha: o JSON volta com `worktree` nulo e o
+`motivo` avisa. Com mudanças, o worktree fica para revisão.
 
 ## Modo auto do Claude Code
 
@@ -139,7 +178,7 @@ npx tsc -p subagent-routing   # precisa de .claude-plugin/types/, que o Claude C
 
 ## Verificação real
 
-Feita em 2026-11-28, nesta máquina, com o `agy` logado.
+Feita em 2026-11-28 e 2026-11-29, na máquina de desenvolvimento, com o `agy` logado.
 
 1. Leitura: a primeira execução voltou `concluido` com `resumo` vazio. O `agy`
    devolve SUCCESS com resposta vazia quando a chamada de Bash do Gemini é negada
@@ -156,3 +195,9 @@ Feita em 2026-11-28, nesta máquina, com o `agy` logado.
    escondido. Última execução: `concluido`, `ls` e `wc -l` rodaram de verdade e a
    resposta veio correta.
 4. O toast e o aviso do subagente ponte em background apareceram na sessão.
+5. Depois da revisão final (2026-11-29, `gemini-4-hydrogen-medium`): com `~/.gemini`
+   travado, a leitura voltou `bloqueado` porque o `agy` reescreve
+   `antigravity-cli/bin/agentapi` a cada comando; com a cópia descartável, a leitura
+   voltou `concluido` (`ls` e `wc -l` corretos) e a escrita (`ok.txt`) passou na 1ª
+   tentativa, com `--unshare-pid`, `--new-session`, `.git` travado e o commit pelo
+   git-dir fixo. Worktree e branch removidos.

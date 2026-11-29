@@ -244,8 +244,8 @@ escrita, cadeia de escalonamento, verificação). Tabela padrão: `leve` →
 `gemini-4-hydrogen-medium`, `medio` → `gemini-4-hydrogen-high`, `pesado` →
 `gemini-4-neon-high`, `maximo` → Claude opus/max. Tags `#claude` e `#revisao` e a
 linha `verificar:` do prompt, requisitos, limites do sandbox e a verificação real:
-ver `docs/superpowers/specs/2026-11-26-claude-gemini-design.md` (autoritativa) e o
-README do mod. O comando `/route` ganha `gemini add|rm <agente>` e
+ver `docs/superpowers/specs/2026-11-26-claude-gemini-design.md` na raiz do repositório
+(autoritativa; não nesta pasta `plugins/claude-mods/docs/`) e o README do mod. O comando `/route` ganha `gemini add|rm <agente>` e
 `escalar <id>[,<id>]|nenhum`, e `set` aceita ids Gemini.
 
 ## Erros
