@@ -44,6 +44,53 @@ arquitetura...) fica no mínimo em `pesado` (em agentes somente leitura, como
 `Explore`, no mínimo em `medio`). Uma tag vale só até o fim do turno. Forks não
 são roteados.
 
+## Requisitos do provedor Gemini
+
+- `agy` (Antigravity CLI) instalado e com login feito.
+- `bwrap` (bubblewrap). Só Linux.
+
+Sem eles a delegação não quebra: o motor devolve JSON com `escalar: true` e o
+motivo, e o Claude assume a tarefa. Login ausente ou cota esgotada escalam direto,
+sem tentar outro modelo Gemini.
+
+## Cadeia de modelos e tempos
+
+Depois do modelo do nível, a cadeia tenta `gemini-4-neon-high` (`/route escalar`
+muda; `escalar nenhum` desliga). O primeiro modelo tem até 2 tentativas, os demais
+1; esgotada a cadeia, o JSON volta com `escalar: true`. Timeouts: 20 min por
+execução, 60 min pela cadeia.
+
+## Sandbox
+
+O `agy` roda dentro do `bwrap`, com `/tmp` privado e o `$HOME` escondido, exceto o
+repo (somente leitura), `~/.gemini` (leitura e escrita) e o binário do `agy`. Na
+escrita, só o worktree é gravável. Comandos de shell liberados: `ls`, `find`,
+`grep`, `rg`, `wc`, `head`, `tail`, `cat`, `git ls-files`, `git grep`; com
+`#revisao`, também `git diff`, `git log` e `git show`; e, na escrita, o comando
+de `verificar:`.
+
+Limites conhecidos: a rede fica aberta; `find -exec` e `rg --pre` funcionam dentro
+do sandbox; `~/.gemini` é gravável.
+
+## Worktrees da escrita
+
+Cada tarefa de escrita roda em `<repo>/.worktrees/gemini-<slug>-<timestamp>`, na
+branch `gemini/<slug>-<timestamp>` (`.worktrees/` entra em `.git/info/exclude`). O
+motor commita o resultado nessa branch; o repo principal não muda. O Claude revisa
+o diff, integra (`git merge` ou `git cherry-pick`) e limpa:
+
+```
+git worktree remove <caminho>
+git branch -D <branch>
+```
+
+## Modo auto do Claude Code
+
+No modo auto, o classificador recusa uma vez toda chamada `Agent` reescrita pelo mod
+("a hook changed this call's input"); basta reemitir a chamada com a entrada já
+reescrita. O classificador também às vezes não dá veredito sobre `Edit`. Nenhum dos
+dois está sob controle do mod.
+
 ## Instalar
 
 ```
@@ -66,3 +113,23 @@ claude plugin test subagent-routing
 claude plugin validate subagent-routing
 npx tsc -p subagent-routing   # precisa de .claude-plugin/types/, que o Claude Code escreve ao carregar o mod
 ```
+
+## Verificação real
+
+Feita em 2026-11-28, nesta máquina, com o `agy` logado.
+
+1. Leitura: a primeira execução voltou `concluido` com `resumo` vazio. O `agy`
+   devolve SUCCESS com resposta vazia quando a chamada de Bash do Gemini é negada
+   no modo headless. Corrigido: ação negada e saída vazia contam como falha, e o
+   `motivo` nomeia a ação.
+2. Escrita (`ok.txt`, ``verificar: `test -f ok.txt` ``): na primeira execução o
+   `gemini-4-hydrogen-high` falhou duas vezes e o `gemini-4-neon-high` passou. Depois
+   das correções, o `hydrogen-high` passou na 1a tentativa, com relato, verificação
+   com exit 0 e commit na branch `gemini/…`; a raiz continuou limpa. Worktree e
+   branch removidos.
+3. Leitura voltou `bloqueado`: o `agy` headless não tem ferramentas de listar nem
+   buscar, só Bash. Liberada a lista de comandos de leitura; depois `run_command`
+   falhou no `/tmp` somente leitura, o que levou ao `/tmp` privado e ao `$HOME`
+   escondido. Última execução: `concluido`, `ls` e `wc -l` rodaram de verdade e a
+   resposta veio correta.
+4. O toast e o aviso do subagente ponte em background apareceram na sessão.

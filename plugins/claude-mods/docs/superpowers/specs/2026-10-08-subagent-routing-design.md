@@ -234,6 +234,20 @@ delegações do turno e é limpa quando o turno principal termina
 tag do turno em curso, e uma tag digitada no meio de um turno entra nele.
 Remover a tag não altera o resto do texto (indentação de código preservada).
 
+## Provedor Gemini
+
+Um nível pode apontar para um modelo Gemini do Antigravity em vez de Claude. A
+decisão de nível desta spec não muda; só o alvo. O hook reescreve a chamada `Agent`
+para a ponte `subagent-routing:gemini` (Haiku, `low`), que chama a ferramenta
+`gemini_run` e o motor `bin/gemini-run` (sandbox bwrap, worktree por tarefa de
+escrita, cadeia de escalonamento, verificação). Tabela padrão: `leve` →
+`gemini-4-hydrogen-medium`, `medio` → `gemini-4-hydrogen-high`, `pesado` →
+`gemini-4-neon-high`, `maximo` → Claude opus/max. Tags `#claude` e `#revisao` e a
+linha `verificar:` do prompt, requisitos, limites do sandbox e a verificação real:
+ver `docs/superpowers/specs/2026-11-26-claude-gemini-design.md` (autoritativa) e o
+README do mod. O comando `/route` ganha `gemini add|rm <agente>` e
+`escalar <id>[,<id>]|nenhum`, e `set` aceita ids Gemini.
+
 ## Erros
 
 Princípio: **o mod nunca impede uma delegação.**

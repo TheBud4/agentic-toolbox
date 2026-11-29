@@ -33,7 +33,7 @@
         {
           "id": "subagent-routing",
           "caminho": "plugins/claude-mods/subagent-routing",
-          "descricao": "Roteia cada subagente para um modelo/effort conforme a dificuldade."
+          "descricao": "Roteia cada subagente para um modelo/effort (Gemini via Antigravity ou Claude) conforme a dificuldade."
         },
         {
           "id": "usage-band",
