@@ -62,6 +62,16 @@ case "${FAKE_AGY_MODO:-ok}" in
       if : > "${FAKE_SONDA_FORA:-/nao/existe}" 2>/dev/null; then echo "fora: gravavel"; else echo "fora: so-leitura"; fi
       if : > "$HOME/.gemini/sonda-gemini.txt" 2>/dev/null; then echo "gemini: gravavel"; else echo "gemini: so-leitura"; fi
       : > "$HOME/sonda-home.txt" 2>/dev/null || true
+      for v in GEMINI_RUN_SEGREDO_TESTE DBUS_SESSION_BUS_ADDRESS SSH_AUTH_SOCK PATH HOME; do
+        if cat /proc/self/environ | tr '\0' '\n' | grep -q "^$v="; then
+          case "$v" in PATH|HOME) echo "env $v: presente" ;; *) echo "env $v: vazou" ;; esac
+        else
+          case "$v" in PATH|HOME) echo "env $v: ausente" ;; *) echo "env $v: limpo" ;; esac
+        fi
+      done
+      if [ -n "${FAKE_SONDA_RUNTIME:-}" ]; then
+        if [ -z "$(ls -A "$FAKE_SONDA_RUNTIME" 2>/dev/null)" ]; then echo "runtime: oculto"; else echo "runtime: visivel"; fi
+      fi
     } >> "$log"
     resposta concluido "sonda" '[]' ;;
 esac

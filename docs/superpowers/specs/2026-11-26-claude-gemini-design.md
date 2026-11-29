@@ -133,10 +133,14 @@ que travavam a sessão.
   termina `bloqueado`. Seguem valendo `git diff`/`git log`/`git show` na `--revisao` e `command(<verificar>)` na
   `escrita`; nunca `command(*)`, prefixo vazio ou `--dangerously-skip-permissions`. Ressalva aceita: o prefixo `find`
   também admite `find -exec` (e `rg --pre`), e os comandos aceitam caminhos absolutos; a contenção é o `bwrap`.
-  Com o `$HOME` escondido (2026-11-28, ver a decisão do portão), o Gemini só lê o repo, os caminhos do sistema
-  (`/etc`, `/usr`…) e `~/.gemini`; nada fora do repo no `$HOME` (`~/.ssh`, tokens) nem o `/tmp` real. Não há escrita
-  fora do worktree (o `/tmp` e o `$HOME` do sandbox são tmpfs descartados). Seguem possíveis: `find -exec`/`rg --pre`
-  dentro do sandbox, e a rede, que não é bloqueada.
+  Com o `$HOME` e o `/run/user/<uid>` escondidos e o ambiente limpo (2026-11-28/29, ver a decisão do portão), o
+  Gemini **não** lê o resto do `$HOME` (`~/.ssh`, `~/.config`, tokens), o `/tmp` real, o bus do D-Bus, o ssh-agent,
+  o gpg-agent nem os segredos do ambiente. **Lê**: o repo, `~/.gemini` (inclusive o token OAuth do próprio `agy`), as
+  pastas de ferramentas montadas (`~/.local/bin`, `~/.nvm`, `~/.cargo/bin`, `~/.local/share/uv`) e tudo o que o
+  `--ro-bind / /` deixa fora do `$HOME`: `/etc`, `/usr`, `/run/media/$USER`, `/mnt`, `/srv` e as homes de outros
+  usuários que o usuário puder ler. **Grava** só no worktree (na `escrita`) e em `~/.gemini`; o `/tmp` e o `$HOME`
+  do sandbox são tmpfs descartados. Seguem possíveis: `find -exec`/`rg --pre` dentro do sandbox, a rede (não
+  isolada) e, por ela, os sockets abstratos do host (ex.: o X11 em `@/tmp/.X11-unix/X0`).
 
 ### Mod (`subagent-routing`)
 
@@ -208,9 +212,11 @@ que travavam a sessão.
 ### Decisão do portão (usuário, 2026-11-26, depois do spike)
 
 O spike (`2026-11-26-agy-spike.md`) mostrou que o `agy` não confina a escrita sozinho. Escolhida a saída
-**`bwrap`**: o motor roda o `agy` dentro de `bwrap --die-with-parent --ro-bind / / --dev /dev --proc /proc
---tmpfs /tmp --tmpfs $HOME --bind ~/.gemini ~/.gemini --ro-bind <agy> <agy> --ro-bind <raiz> <raiz>
-[--bind <worktree> <worktree>] --chdir <dir>` (modo `leitura`: sem nenhum `--bind` de escrita além de `~/.gemini`).
+**`bwrap`**: o motor roda o `agy` (e, na `escrita`, a verificação) dentro de `bwrap --die-with-parent --ro-bind / /
+--dev /dev --proc /proc --tmpfs /tmp --tmpfs $HOME --tmpfs /run/user/<uid> [--ro-bind <ferramenta> …] --bind ~/.gemini
+~/.gemini --ro-bind <agy> <agy> --ro-bind <raiz> <raiz> [--bind <worktree> <worktree>] --clearenv --setenv … --chdir
+<dir>` (modo `leitura`: sem nenhum `--bind` de escrita além de `~/.gemini`). Um argv só (`montar_bwrap`), para o
+`agy` e a verificação; os comandos git do motor rodam fora.
 Endurecido em 2026-11-28 (decisão do usuário, após os testes reais de aceitação): o `/tmp` privado deixa o
 `run_command` do `agy` criar `/tmp/agy-plugin-cli-<n>` (com o `/` só leitura, ele falhava e nenhum comando de leitura
 rodava); o tmpfs no `$HOME` esconde o resto da casa, e voltam só `~/.gemini` (login e estado do `agy`), o binário do
@@ -219,7 +225,31 @@ ordem importa). Nenhum outro caminho do `$HOME` foi preciso: o login fica em `~/
 (`~/.config/antigravity/plugin-secrets.json` só serve a servidores MCP de plugins, que ficam de fora). Caminhos
 resolvidos com `realpath`/`pwd -P` (raiz, worktree, `~/.gemini`, `$HOME` e o binário do `agy`, que roda pelo caminho
 real). A raiz é montada mesmo fora do `$HOME` (no `/tmp`, o tmpfs a esconderia). Raiz igual ao `$HOME`, que o contém
-ou `/`: o motor recusa (`status: falhou`, `escalar: true`), porque devolveria o `$HOME` inteiro. No `--settings`, `allow` de `read_file`/`write_file` com alvo **diretório** (sem `**`).
+ou `/`: o motor recusa (`status: falhou`, `escalar: true`), porque devolveria o `$HOME` inteiro.
+
+Correção de 2026-11-29 (revisão + decisão do usuário):
+- **`/run/user/<uid>` escondido** (tmpfs, se existir). Lá ficam o bus de sessão do D-Bus, o ssh-agent e o gpg-agent.
+  Montagem só leitura não impede `connect()` em socket, e pelo bus um `find -exec systemd-run --user …` criaria um
+  processo fora do `bwrap`. O resto do `/run` fica visível, porque o `/etc/resolv.conf` aponta para
+  `/run/systemd/resolve`.
+- **Ambiente limpo**: `--clearenv` e só `PATH` (filtrado), `HOME`, `USER`, `LOGNAME`, `LANG`, `LANGUAGE`, `LC_*`,
+  `TERM`, `TZ` e `SHELL` (se não estiver no `$HOME`). Tokens no ambiente seriam legíveis por
+  `cat /proc/self/environ`, que é um comando liberado.
+- **Verificação no `bwrap`**, com as mesmas montagens da `escrita`: só o worktree gravável, `$HOME` e runtime
+  escondidos, ambiente limpo.
+- **Ferramentas do `$HOME`**, montadas só leitura quando existem: `~/.local/bin`, `~/.nvm`, `~/.cargo/bin` e
+  `~/.local/share/uv`. O `PATH` do sandbox descarta as entradas do `$HOME` fora delas e acrescenta `~/.local/bin` e
+  `~/.cargo/bin`. O bin do nvm entra se a versão ativa já estiver no `PATH` herdado; o motor não resolve o alias.
+  Fora disso não há ferramenta do `$HOME`: pnpm, bun, go, flutter, `~/bin` e symlinks de `~/.local/bin` que apontam
+  para fora das pastas montadas não funcionam no sandbox. O `uvx` refaz o cache em `~/.cache/uv`, que é tmpfs.
+- **Login do `agy` em arquivo.** O `agy` guarda o token OAuth no keyring do desktop (Secret Service, pelo bus). Sem
+  bus, ele usa armazenamento em arquivo: `~/.gemini/antigravity-cli/antigravity-oauth-token`, dentro do `~/.gemini`
+  já montado, gravável porque o `agy` renova o token. Ele é criado por um login feito sem nenhum bus:
+  `env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$(mktemp -d)" agy`. Só tirar `DBUS_SESSION_BUS_ADDRESS` não
+  basta: o cliente cai em `$XDG_RUNTIME_DIR/bus` e grava no keyring. Sem esse login, o motor devolve
+  `falhou`/`escalar` com "authentication required".
+
+No `--settings`, `allow` de `read_file`/`write_file` com alvo **diretório** (sem `**`).
 Sem camada de `deny`: como `deny` casa por prefixo e vence o `allow`, negar a raiz do repo ou o `$HOME`
 bloquearia o próprio worktree; a garantia é o `bwrap`. O worktree fica em `<raiz>/.worktrees/` como previsto. Sem `bwrap` no PATH: o motor não roda o `agy` (`status: falhou`, motivo
 pedindo o pacote `bubblewrap`, `escalar: true`). Resultado estruturado lido de `.structured_output`.

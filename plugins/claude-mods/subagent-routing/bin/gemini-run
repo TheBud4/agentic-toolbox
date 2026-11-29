@@ -8,12 +8,13 @@
 #   A tarefa vem no stdin.
 #
 # Sai 2 com uso errado; nos demais casos sai 0 e o resultado vai no campo "status".
-# Confinamento (bwrap): disco só leitura, /tmp privado e $HOME escondido; voltam só a raiz do
-# repo (só leitura), ~/.gemini (dados do agy), o binário do agy e, no modo escrita, o worktree
-# (gravável). Ver docs/superpowers/specs/2026-11-26-agy-spike.md e a spec do roteamento.
+# Confinamento (bwrap), para o agy e para a verificação: disco só leitura, /tmp privado, $HOME e
+# /run/user/<uid> escondidos, ambiente limpo; voltam só a raiz do repo (só leitura), ~/.gemini
+# (dados do agy), o binário do agy e, no modo escrita, o worktree (gravável). Os comandos git do
+# motor rodam fora. Ver docs/superpowers/specs/2026-11-26-agy-spike.md e a spec do roteamento.
 #
 # Env (testes): GEMINI_RUN_AGY (binário do agy), GEMINI_RUN_BWRAP (binário do bwrap),
-# GEMINI_RUN_TS (carimbo de tempo fixo).
+# GEMINI_RUN_TS (carimbo de tempo fixo), GEMINI_RUN_ENV_EXTRA (variáveis a mais no sandbox).
 set -euo pipefail
 
 AGY="${GEMINI_RUN_AGY:-agy}"
@@ -113,6 +114,37 @@ montar_settings() { # <dir de trabalho> <pode escrever 0|1>
   jq -cn --argjson a "$regras" '{permissions:{allow:$a}}'
 }
 
+# Monta em $BW o argv do bwrap (até o --chdir), o mesmo para o agy e para a verificação.
+montar_bwrap() { # <dir de trabalho> <pode escrever 0|1>
+  local dir escreve="$2"
+  dir="$(realpath "$1")"
+  mkdir -p "$HOME/.gemini"
+  # A ordem importa: cada montagem cobre as anteriores no mesmo caminho.
+  #  1. o sistema inteiro só leitura, com /dev e /proc próprios;
+  #  2. /tmp privado e descartado (o run_command do agy cria /tmp/agy-plugin-cli-<n>);
+  #  3. o $HOME vira um tmpfs vazio: ~/.ssh, tokens e afins somem (o que se grava ali é descartado);
+  #  4. o diretório de runtime do usuário (/run/user/<uid>) também: lá ficam o bus do D-Bus, o
+  #     ssh-agent e o gpg-agent, e socket só leitura ainda aceita connect() (pelo bus, um
+  #     systemd-run --user sairia do sandbox). O resto do /run fica (o /etc/resolv.conf aponta para lá);
+  #  5. voltam só: as pastas de ferramentas do usuário que existirem, só leitura (ver
+  #     FERRAMENTAS); ~/.gemini gravável (login, estado e logs do agy); o binário do agy só leitura
+  #     (pode estar fora dessas pastas); a raiz só leitura e, no modo escrita, o worktree gravável
+  #     por cima dela. A raiz vem depois do ~/.gemini para ficar só leitura mesmo se estiver dentro dele.
+  # A raiz é montada mesmo fora do $HOME: se estiver em /tmp, o tmpfs do passo 2 a esconderia.
+  BW=("$BWRAP" --die-with-parent --ro-bind / / --dev /dev --proc /proc
+    --tmpfs /tmp --tmpfs "$HOME_REAL")
+  [ -n "$RUNTIME_REAL" ] && BW+=(--tmpfs "$RUNTIME_REAL")
+  local i
+  for (( i = 0; i < ${#FERRAMENTAS[@]}; i += 2 )); do
+    BW+=(--ro-bind "${FERRAMENTAS[i]}" "${FERRAMENTAS[i + 1]}")
+  done
+  BW+=(--bind "$(realpath "$HOME/.gemini")" "$HOME_REAL/.gemini"
+    --ro-bind "$AGY_REAL" "$AGY_REAL"
+    --ro-bind "$raiz" "$raiz")
+  [ "$escreve" = 1 ] && BW+=(--bind "$dir" "$dir")
+  BW+=("${AMBIENTE[@]}" --chdir "$dir")
+}
+
 # Roda o agy uma vez. Saída do agy em $saida_agy, stderr em $erro_agy, código em $codigo_agy.
 rodar_agy() { # <modelo> <dir de trabalho> <pode escrever 0|1> <prompt>
   local m="$1" dir="$2" escreve="$3" prompt="$4" modo_agy settings limite
@@ -121,31 +153,13 @@ rodar_agy() { # <modelo> <dir de trabalho> <pode escrever 0|1> <prompt>
   (( limite > timeout_execucao )) && limite=$timeout_execucao
   (( limite < 1 )) && limite=1
   dir="$(realpath "$dir")"
-  mkdir -p "$HOME/.gemini"
-  # A ordem importa: cada montagem cobre as anteriores no mesmo caminho.
-  #  1. o sistema inteiro só leitura, com /dev e /proc próprios;
-  #  2. /tmp privado e descartado (o run_command do agy cria /tmp/agy-plugin-cli-<n>);
-  #  3. o $HOME vira um tmpfs vazio: ~/.ssh, tokens e afins somem (o que se grava ali é descartado);
-  #  4. voltam só: ~/.gemini gravável (login, estado e logs do agy), o binário do agy só leitura
-  #     (fica em ~/.local/bin), a raiz só leitura e, no modo escrita, o worktree gravável por
-  #     cima dela. A raiz vem depois do ~/.gemini para ficar só leitura mesmo se estiver dentro dele.
-  # A raiz é montada mesmo fora do $HOME: se estiver em /tmp, o tmpfs do passo 2 a esconderia.
-  local -a bw=("$BWRAP" --die-with-parent --ro-bind / / --dev /dev --proc /proc
-    --tmpfs /tmp --tmpfs "$HOME_REAL"
-    --bind "$(realpath "$HOME/.gemini")" "$HOME_REAL/.gemini"
-    --ro-bind "$AGY_REAL" "$AGY_REAL"
-    --ro-bind "$raiz" "$raiz")
-  if [ "$escreve" = 1 ]; then
-    bw+=(--bind "$dir" "$dir"); modo_agy=accept-edits
-  else
-    modo_agy=plan
-  fi
-  bw+=(--chdir "$dir")
+  montar_bwrap "$dir" "$escreve"
+  if [ "$escreve" = 1 ]; then modo_agy=accept-edits; else modo_agy=plan; fi
   settings="$(montar_settings "$dir" "$escreve")"
   local out err
   out="$(mktemp)"; err="$(mktemp)"
   set +e
-  timeout "$limite" "${bw[@]}" "$AGY_REAL" --model "$m" --mode "$modo_agy" \
+  timeout "$limite" "${BW[@]}" "$AGY_REAL" --model "$m" --mode "$modo_agy" \
     --output-format json --json-schema "$SCHEMA" --print-timeout "${limite}s" \
     --settings "$settings" -p "$prompt" >"$out" 2>"$err"
   codigo_agy=$?
@@ -229,6 +243,65 @@ if [ "$HOME_REAL" = / ] || [ "$raiz" = "$HOME_REAL" ] || [ "$raiz" = / ] || [[ "
   motivo="raiz $raiz é o \$HOME ou o contém: o agy não pode ver o \$HOME inteiro; use a pasta do repo"
   escala=true; terminar
 fi
+# Diretório de runtime do usuário, escondido no sandbox (ver montar_bwrap). Só se existir: o / é
+# só leitura e o bwrap não conseguiria criar o ponto de montagem.
+RUNTIME_REAL=""
+dir_runtime="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if [ -d "$dir_runtime" ]; then
+  RUNTIME_REAL="$(realpath "$dir_runtime")"
+  [ "$RUNTIME_REAL" = / ] && RUNTIME_REAL=""
+fi
+# Pastas de ferramentas do usuário no $HOME, montadas só leitura quando existem, para o agy e a
+# verificação acharem node, cargo, uv e afins: ~/.local/bin, ~/.nvm, ~/.cargo/bin e
+# ~/.local/share/uv (onde o uv guarda as ferramentas e os Pythons que linka em ~/.local/bin).
+# Pares <origem real> <destino no $HOME do sandbox>. Nada além delas: ~/.cache, ~/.config etc.
+# seguem escondidos (o que se grava lá vai para o tmpfs e é descartado).
+FERRAMENTAS=()
+for rel in .local/bin .nvm .cargo/bin .local/share/uv; do
+  [ -d "$HOME/$rel" ] && FERRAMENTAS+=("$(realpath "$HOME/$rel")" "$HOME_REAL/$rel")
+done
+dentro_de() { [ "$1" = "$2" ] || [[ "$1" == "$2/"* ]]; } # <caminho> <pasta>
+# Uma entrada do PATH serve no sandbox se for absoluta e estiver fora do $HOME ou numa pasta
+# montada (o bin da versão ativa do nvm entra assim, se estiver no PATH herdado).
+entrada_visivel() {
+  local e="${1%/}" i
+  [[ "$e" == /* ]] || return 1
+  [[ "$e/" == "$HOME/"* ]] && e="$HOME_REAL/${e#"$HOME/"}"
+  dentro_de "$e" "$HOME_REAL" || return 0
+  for (( i = 1; i < ${#FERRAMENTAS[@]}; i += 2 )); do dentro_de "$e" "${FERRAMENTAS[i]}" && return 0; done
+  return 1
+}
+PATH_SANDBOX=""
+IFS=':' read -r -a entradas_path <<<"$PATH"
+for e in "${entradas_path[@]}"; do
+  entrada_visivel "$e" && PATH_SANDBOX="${PATH_SANDBOX:+$PATH_SANDBOX:}$e"
+done
+# Os bins das ferramentas montadas entram no fim, se ainda não estavam.
+for rel in .local/bin .cargo/bin; do
+  [ -d "$HOME/$rel" ] || continue
+  case ":$PATH_SANDBOX:" in
+    *":$HOME/$rel:"*|*":$HOME_REAL/$rel:"*) ;;
+    *) PATH_SANDBOX="${PATH_SANDBOX:+$PATH_SANDBOX:}$HOME_REAL/$rel" ;;
+  esac
+done
+
+# Ambiente do sandbox: limpo (--clearenv) e só com o que o agy e a verificação precisam. Tokens no
+# ambiente (GH_TOKEN, chaves de API) seriam legíveis por `cat /proc/self/environ`, e a rede é
+# aberta; DBUS_SESSION_BUS_ADDRESS, SSH_AUTH_SOCK, DISPLAY e afins também ficam de fora.
+#   PATH (filtrado, ver PATH_SANDBOX), HOME, USER, LOGNAME: achar programas e o ~/.gemini; LANG, LANGUAGE, LC_*, TZ: idioma,
+#   codificação e fuso das saídas; TERM: ferramentas que olham o terminal; SHELL: o shell do
+#   run_command, se não estiver no $HOME escondido.
+# GEMINI_RUN_ENV_EXTRA (testes): nomes de variáveis a mais, separados por espaço.
+AMBIENTE=(--clearenv --setenv PATH "$PATH_SANDBOX")
+for v in $(compgen -e); do
+  case "$v" in
+    HOME|USER|LOGNAME|LANG|LANGUAGE|LC_*|TERM|TZ) AMBIENTE+=(--setenv "$v" "${!v}") ;;
+    SHELL) [[ "$(realpath "${!v}" 2>/dev/null || true)/" == "$HOME_REAL/"* ]] || AMBIENTE+=(--setenv "$v" "${!v}") ;;
+  esac
+done
+for v in ${GEMINI_RUN_ENV_EXTRA:-}; do
+  [[ "$v" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [ -n "${!v+x}" ] && AMBIENTE+=(--setenv "$v" "${!v}")
+done
 
 # --- Modo leitura ------------------------------------------------------------
 prompt_leitura() {
@@ -306,7 +379,9 @@ preparar_worktree() {
 verificar_no_worktree() { # preenche $verificacao; devolve o código do comando
   local saida codigo
   set +e
-  saida="$(cd "$worktree" && timeout "$timeout_execucao" bash -c "$verificar" 2>&1)"
+  # No mesmo sandbox da escrita: só o worktree gravável, $HOME e runtime escondidos, ambiente limpo.
+  montar_bwrap "$worktree" 1
+  saida="$(timeout "$timeout_execucao" "${BW[@]}" bash -c "$verificar" 2>&1)"
   codigo=$?
   set -e
   verificacao="$(jq -cn --arg c "$verificar" --argjson e "$codigo" --arg u "$(tail -n 20 <<<"$saida")" \

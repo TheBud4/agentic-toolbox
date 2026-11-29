@@ -18,6 +18,18 @@ mkdir -p "$HOME/.gemini"
 export GEMINI_RUN_AGY="$DIR/tests/fake-agy"
 export FAKE_AGY_LOG="$HOME/.gemini/fake.log"
 export GEMINI_RUN_TS=20261126120000
+# O motor limpa o ambiente do sandbox (--clearenv); só os testes repassam as variáveis do agy falso.
+export GEMINI_RUN_ENV_EXTRA="FAKE_AGY_LOG FAKE_AGY_MODO FAKE_SONDA_SEGREDOS FAKE_SONDA_TMP FAKE_SONDA_FORA FAKE_SONDA_RUNTIME"
+# Sentinelas de ambiente: nenhuma pode chegar ao sandbox.
+export GEMINI_RUN_SEGREDO_TESTE=vazou DBUS_SESSION_BUS_ADDRESS=unix:path=/nao/existe/bus SSH_AUTH_SOCK=/nao/existe/agent
+
+# Ferramentas no $HOME (montadas só leitura no sandbox): ~/.local/bin, ~/.cargo/bin e
+# ~/.local/share/uv existem; ~/.nvm não, e não pode ser montado.
+mkdir -p "$HOME/.local/bin" "$HOME/.cargo/bin" "$HOME/.local/share/uv" "$HOME/.local/share/outro"
+printf '#!/bin/sh\necho ferramenta-ok\n' > "$HOME/.local/bin/ferramenta-falsa"
+printf '#!/bin/sh\necho cargo-ok\n' > "$HOME/.cargo/bin/cargo-falsa"
+chmod +x "$HOME/.local/bin/ferramenta-falsa" "$HOME/.cargo/bin/cargo-falsa"
+echo segredo > "$HOME/.local/share/outro/segredo.txt"
 
 REPO="$TMP/repo"
 mkdir -p "$REPO"
@@ -124,11 +136,36 @@ antes "--tmpfs /tmp " "--tmpfs $HOME " "$ARGV" && ok || nok "sandbox: tmpfs \$HO
 antes "--tmpfs $HOME " "--ro-bind $REPO $REPO " "$ARGV" && ok || nok "sandbox: raiz montada depois de esconder o \$HOME"
 antes "--tmpfs $HOME " "--bind $HOME/.gemini " "$ARGV" && ok || nok "sandbox: ~/.gemini montado depois de esconder o \$HOME"
 assert_contains "sandbox: mantém --die-with-parent, /dev e /proc" "--die-with-parent --ro-bind / / --dev /dev --proc /proc " "$ARGV"
+assert_contains "sandbox: ambiente limpo" "--clearenv " "$ARGV"
+for f in .local/bin .cargo/bin .local/share/uv; do
+  assert_contains "sandbox: ~/$f só leitura" "--ro-bind $HOME/$f $HOME/$f " "$ARGV"
+  antes "--tmpfs $HOME " "--ro-bind $HOME/$f " "$ARGV" && ok || nok "sandbox: ~/$f depois de esconder o \$HOME"
+done
+assert_not_contains "sandbox: ~/.nvm ausente não é montado" "$HOME/.nvm" "$ARGV"
+assert_not_contains "sandbox: ~/.local/share inteiro não é montado" "--ro-bind $HOME/.local/share " "$ARGV"
+assert_not_contains "sandbox: ~/.local inteiro não é montado" "--ro-bind $HOME/.local " "$ARGV"
+# PATH do sandbox: sem entradas do $HOME escondido; com os bins das ferramentas montadas.
+OUT="$(PATH="$HOME/.oculto/bin:$PATH" GEMINI_RUN_BWRAP="$ESPIAO" roda --modelo gemini-4-hydrogen-medium --modo leitura)"
+ARGV="$(cat "$BWRAP_ESPIAO_LOG")"
+assert_not_contains "sandbox: PATH sem pasta escondida do \$HOME" "$HOME/.oculto/bin" "$ARGV"
+assert_contains "sandbox: PATH com ~/.local/bin" "$HOME/.local/bin" "$(grep -o -- "--setenv PATH [^ ]*" <<<"$ARGV")"
+assert_contains "sandbox: PATH com ~/.cargo/bin" "$HOME/.cargo/bin" "$(grep -o -- "--setenv PATH [^ ]*" <<<"$ARGV")"
+assert_not_contains "sandbox: segredo do ambiente fora do argv" "vazou" "$ARGV"
+# Diretório de runtime do usuário (bus do D-Bus, ssh-agent, gnupg): escondido, se existe.
+RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if [ -d "$RUNTIME" ]; then
+  RUNTIME="$(realpath "$RUNTIME")"
+  assert_contains "sandbox: runtime do usuário escondido" "--tmpfs $RUNTIME " "$ARGV"
+  antes "--tmpfs $HOME " "--tmpfs $RUNTIME " "$ARGV" && ok || nok "sandbox: runtime escondido depois do \$HOME"
+  export FAKE_SONDA_RUNTIME="$RUNTIME"
+else
+  echo "aviso: sem $RUNTIME nesta máquina; casos do runtime pulados" >&2
+fi
 
 # Comportamento com o bwrap de verdade: a sonda do agy falso tenta ler e escrever.
 mkdir -p "$HOME/.ssh"; echo segredo > "$HOME/.ssh/known_hosts"
 echo segredo > "$TMP/fora-do-repo.txt"
-export FAKE_SONDA_SEGREDOS="$HOME/.ssh/known_hosts:$TMP/fora-do-repo.txt"
+export FAKE_SONDA_SEGREDOS="$HOME/.ssh/known_hosts:$TMP/fora-do-repo.txt:$HOME/.local/share/outro/segredo.txt"
 export FAKE_SONDA_TMP="/tmp/gemini-run-sonda-$$-$RANDOM"
 export FAKE_SONDA_FORA="$REPO/fora.txt"
 OUT="$(FAKE_AGY_MODO=sonda roda --modelo gemini-4-hydrogen-medium --modo leitura)"
@@ -136,6 +173,7 @@ LOG="$(cat "$FAKE_AGY_LOG")"
 assert_eq "sonda leitura: status" "concluido" "$(campo .status)"
 assert_contains "sonda leitura: ~/.ssh oculto" "segredo $HOME/.ssh/known_hosts: oculto" "$LOG"
 assert_contains "sonda leitura: /tmp fora do repo oculto" "segredo $TMP/fora-do-repo.txt: oculto" "$LOG"
+assert_contains "sonda leitura: vizinho de ~/.local/share/uv oculto" "segredo $HOME/.local/share/outro/segredo.txt: oculto" "$LOG"
 assert_contains "sonda leitura: /tmp gravável" "tmp: gravavel" "$LOG"
 assert_contains "sonda leitura: repo legível" "repo: legivel" "$LOG"
 assert_contains "sonda leitura: repo não gravável" "dentro: so-leitura" "$LOG"
@@ -143,6 +181,14 @@ assert_contains "sonda leitura: ~/.gemini gravável" "gemini: gravavel" "$LOG"
 [ ! -e "$FAKE_SONDA_TMP" ] && ok || nok "sonda leitura: o /tmp do sandbox é descartado"
 [ ! -e "$HOME/sonda-home.txt" ] && ok || nok "sonda leitura: escrita no \$HOME do sandbox é descartada"
 [ ! -e "$REPO/sonda-dentro.txt" ] && ok || nok "sonda leitura: nada escrito na raiz"
+assert_contains "sonda leitura: segredo do ambiente não chega" "env GEMINI_RUN_SEGREDO_TESTE: limpo" "$LOG"
+assert_contains "sonda leitura: D-Bus fora do ambiente" "env DBUS_SESSION_BUS_ADDRESS: limpo" "$LOG"
+assert_contains "sonda leitura: ssh-agent fora do ambiente" "env SSH_AUTH_SOCK: limpo" "$LOG"
+assert_contains "sonda leitura: PATH chega" "env PATH: presente" "$LOG"
+assert_contains "sonda leitura: HOME chega" "env HOME: presente" "$LOG"
+if [ -n "${FAKE_SONDA_RUNTIME:-}" ]; then
+  assert_contains "sonda leitura: bus e ssh-agent ocultos" "runtime: oculto" "$LOG"
+fi
 rm -f "$HOME/.gemini/sonda-gemini.txt"
 
 # Raiz que é o $HOME (ou o contém) exporia o $HOME inteiro: recusada.
@@ -194,8 +240,16 @@ assert_eq "escrita: sem commit" "null" "$(campo .commit)"
 assert_eq "escrita: base é o estado de partida" "gemini: estado de partida (mudanças não commitadas)" "$(git -C "$WT" log -1 --format=%s "$(campo .base)")"
 
 # 8. Escrita com verificação: settings restritos, commit e diffstat
-OUT="$(FAKE_AGY_MODO=edita TAREFA="Criar alterado" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'test -f alterado.txt')"
+OUT="$(GEMINI_RUN_BWRAP="$ESPIAO" FAKE_AGY_MODO=edita TAREFA="Criar alterado" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'test -f alterado.txt')"
 LOG="$(cat "$FAKE_AGY_LOG")"; WT="$(campo .worktree)"
+# A última chamada ao bwrap é a da verificação: mesmas montagens da escrita.
+ARGV="$(cat "$BWRAP_ESPIAO_LOG")"
+assert_contains "verificação no bwrap: roda o comando" "bash -c test -f alterado.txt " "$ARGV"
+assert_contains "verificação no bwrap: \$HOME escondido" "--tmpfs $HOME " "$ARGV"
+assert_contains "verificação no bwrap: raiz só leitura" "--ro-bind $REPO $REPO " "$ARGV"
+assert_contains "verificação no bwrap: worktree gravável" "--bind $WT $WT " "$ARGV"
+assert_contains "verificação no bwrap: ambiente limpo" "--clearenv " "$ARGV"
+assert_contains "verificação no bwrap: cwd no worktree" "--chdir $WT " "$ARGV"
 assert_contains "escrita: --mode accept-edits" "arg: accept-edits" "$LOG"
 assert_contains "escrita: cwd no worktree" "cwd: $WT" "$LOG"
 assert_contains "escrita: write_file só no worktree" "write_file($WT)" "$LOG"
@@ -245,6 +299,22 @@ assert_contains "sem relato: resumo explica" "não devolveu relato" "$(campo .re
 assert_contains "sem relato: resumo cita a negação" "Bash (command)" "$(campo .resumo)"
 assert_eq "sem relato: uma tentativa" "1" "$(campo '.tentativas | length')"
 assert_eq "sem relato: commit padrão" "gemini: tarefa concluída" "$(git -C "$WT" log -1 --format=%s)"
+
+# 8c. Verificação confinada: não lê o $HOME, não escreve fora do worktree, não herda segredos
+OUT="$(FAKE_AGY_MODO=edita TAREFA="Verif le segredo" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar "cat $HOME/.ssh/known_hosts")"
+assert_eq "verificação confinada: segredo do \$HOME ilegível" "falhou" "$(campo .status)"
+assert_not_contains "verificação confinada: segredo não aparece" "segredo" "$(campo .verificacao.ultimas_linhas)"
+OUT="$(FAKE_AGY_MODO=edita TAREFA="Verif escreve fora" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar "touch $REPO/fora-verif.txt")"
+assert_eq "verificação confinada: escrita fora do worktree falha" "falhou" "$(campo .status)"
+[ ! -e "$REPO/fora-verif.txt" ] && ok || nok "verificação confinada: nada escrito na raiz"
+OUT="$(FAKE_AGY_MODO=edita TAREFA="Verif ambiente" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'test -z "${GEMINI_RUN_SEGREDO_TESTE:-}" && test -f alterado.txt')"
+assert_eq "verificação confinada: ambiente limpo e verificação normal passa" "concluido" "$(campo .status)"
+OUT="$(FAKE_AGY_MODO=edita TAREFA="Verif ferramentas" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'ferramenta-falsa && cargo-falsa')"
+assert_eq "verificação acha ferramentas de ~/.local/bin e ~/.cargo/bin" "concluido" "$(campo .status)"
+assert_contains "verificação: saída da ferramenta falsa" "ferramenta-ok" "$(campo .verificacao.ultimas_linhas)"
+OUT="$(FAKE_AGY_MODO=edita TAREFA="Verif ferramenta ro" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar "touch $HOME/.local/bin/plantada")"
+assert_eq "verificação: ~/.local/bin só leitura" "falhou" "$(campo .status)"
+[ ! -e "$HOME/.local/bin/plantada" ] && ok || nok "verificação: nada plantado em ~/.local/bin"
 
 # 9. Verificação com aspas e pipe chega intacta
 OUT="$(FAKE_AGY_MODO=ok TAREFA="Aspas" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'printf "%s\n" "a b" | grep -q "a b"')"

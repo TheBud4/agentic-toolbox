@@ -62,15 +62,38 @@ execução, 60 min pela cadeia.
 
 ## Sandbox
 
-O `agy` roda dentro do `bwrap`, com `/tmp` privado e o `$HOME` escondido, exceto o
-repo (somente leitura), `~/.gemini` (leitura e escrita) e o binário do `agy`. Na
-escrita, só o worktree é gravável. Comandos de shell liberados: `ls`, `find`,
-`grep`, `rg`, `wc`, `head`, `tail`, `cat`, `git ls-files`, `git grep`; com
-`#revisao`, também `git diff`, `git log` e `git show`; e, na escrita, o comando
-de `verificar:`.
+O `agy` roda dentro do `bwrap`, e a verificação da escrita também, com as mesmas montagens. Dentro do sandbox:
 
-Limites conhecidos: a rede fica aberta; `find -exec` e `rg --pre` funcionam dentro
-do sandbox; `~/.gemini` é gravável.
+- `/tmp` é privado;
+- o `$HOME` e o `/run/user/<uid>` ficam escondidos (sem bus do D-Bus, ssh-agent nem gpg-agent);
+- o ambiente é limpo: só `PATH`, `HOME`, `USER`, `LOGNAME`, idioma, `TERM`, `TZ` e `SHELL`.
+
+Do `$HOME` voltam só:
+
+- o repo, somente leitura;
+- `~/.gemini`, leitura e escrita;
+- o binário do `agy`;
+- as ferramentas `~/.local/bin`, `~/.nvm`, `~/.cargo/bin` e `~/.local/share/uv`, somente leitura.
+
+Na escrita, só o worktree é gravável. Comandos de shell liberados: `ls`, `find`, `grep`, `rg`, `wc`, `head`, `tail`,
+`cat`, `git ls-files`, `git grep`; com `#revisao`, também `git diff`, `git log` e `git show`; e, na escrita, o
+comando de `verificar:`.
+
+Login: sem o bus, o `agy` guarda o token em arquivo (`~/.gemini/antigravity-cli/antigravity-oauth-token`). Faça o
+login uma vez assim:
+
+```
+env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$(mktemp -d)" agy
+```
+
+Limites conhecidos:
+
+- a rede fica aberta, e com ela os sockets abstratos do host;
+- `find -exec` e `rg --pre` funcionam dentro do sandbox;
+- `~/.gemini` é gravável;
+- fora do `$HOME` continuam legíveis `/etc`, `/usr`, `/run/media/$USER`, `/mnt` e `/srv`;
+- a verificação só acha ferramentas do sistema e das quatro pastas acima: pnpm, bun, go, flutter e `~/bin` ficam
+  de fora. O bin do nvm só entra se a versão ativa estiver no `PATH`.
 
 ## Worktrees da escrita
 
