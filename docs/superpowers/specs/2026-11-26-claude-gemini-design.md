@@ -210,6 +210,28 @@ que travavam a sessão.
   entrada, de spawn, código de saída diferente de 0 ou saída que não é um objeto JSON viram
   `{"status":"falhou","motivo":…,"escalar":true}`.
 
+Correção da revisão final da branch (2026-11-29, mod):
+- **`gemini_run` por id.** O hook do `Agent` guarda `{ chamada, tarefa }` num `Map` do módulo sob um id aleatório; o
+  cabeçalho da ponte é só `<gemini-run>\nid: <id>\n</gemini-run>` (a tarefa segue abaixo, só para referência) e a
+  ferramenta recebe `{ id }`, busca, apaga e roda o motor com a chamada guardada. Id desconhecido ou já usado, ou
+  chamada sem `agentId` (fora de um subagente), dão `falhou`/`escalar: true` sem rodar o motor. Nada depende da
+  cópia do Haiku. Um hot reload no meio de uma delegação esvazia o `Map`: a ferramenta escala e o Claude delega de
+  novo (escolha consciente: `$.state` não valia a complexidade).
+- **Tags só na primeira linha.** No prompt do `Agent`, `#claude` e `#revisao` só contam na primeira linha não vazia ou
+  numa linha feita só de tags, nunca dentro de bloco de código cercado (```` ``` ```` ou `~~~`); a linha só de tags
+  some do prompt. O `#revisao` da mensagem do usuário segue a mesma regra (as tags de nível do usuário não mudam). A
+  política diz "na primeira linha".
+- **Linha `verificar:` decide escrita.** Fora de `readOnlyAgents`, delegação com `verificar:` vai em `escrita` mesmo
+  sem verbo de escrita (antes a linha era descartada e a tarefa ia como `leitura`).
+- **`isolation`** (`worktree`/`remote`) pedida pelo Claude: a chamada fica no Claude do nível (a ponte não a honra).
+- **Gemini desligado quando indisponível.** `geminiDisabled` em `$.state` (`{ until, motivo, source, isWarned }`,
+  contrato em `types/index.d.ts`). O `session.start` liga se o registro da ferramenta ou da ponte falhar ou se
+  `command -v agy`/`command -v bwrap` falhar (via `$.process.run`; sem como checar, não liga) e desliga num reload
+  que encontra tudo de volta. O `runGemini` liga quando o `motivo` do motor é cota (por 1 h: a janela do
+  Antigravity é de 5 h, e uma hora evita insistir sem prender o Claude o resto do dia), login, `agy` ausente ou
+  `bwrap` ausente (os três até o fim da sessão). Enquanto ligado, o que iria ao Gemini vai ao Claude do nível
+  (`claudeFallback`), com um toast só por desligamento.
+
 ### Decisão do portão (usuário, 2026-11-26, depois do spike)
 
 O spike (`2026-11-26-agy-spike.md`) mostrou que o `agy` não confina a escrita sozinho. Escolhida a saída

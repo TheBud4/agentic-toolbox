@@ -25,6 +25,18 @@ export type LastRoute = {
   description: string
 }
 
+/**
+ * Gemini desligado nesta sessão: as delegações que iriam a ele vão ao Claude do nível.
+ * `until` em ms desde a época (cota), ou `null` até o fim da sessão; `source` diz quem ligou
+ * (`inicio`: o `session.start`, que religa o Gemini num reload se o problema sumiu; `motor`: o JSON do motor).
+ */
+export type GeminiDisabled = {
+  until: number | null
+  motivo: string
+  source: 'inicio' | 'motor'
+  isWarned: boolean
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'subagent-routing': {
@@ -33,6 +45,7 @@ declare module 'claude-code' {
       turnReview: boolean
       lastRoute: LastRoute | null
       sessionStats: RouteStats
+      geminiDisabled: GeminiDisabled | null
     }
   }
 }

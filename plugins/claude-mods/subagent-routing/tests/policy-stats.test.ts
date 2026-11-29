@@ -39,6 +39,12 @@ describe('policyText', () => {
     expect(text).toContain('JSON')
   })
 
+  test('política manda pôr #claude e #revisao na primeira linha', () => {
+    const text = policyText(DEFAULT_CONFIG)
+    expect(text).toContain('#claude na primeira linha')
+    expect(text).toContain('#revisao na primeira linha')
+  })
+
   test('sem nível Gemini a política não fala de worktree', () => {
     const config = cloneConfig(DEFAULT_CONFIG)
     config.tiers.leve = { model: 'haiku', effort: 'high' }

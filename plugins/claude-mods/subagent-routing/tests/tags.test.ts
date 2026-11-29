@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { extractTag } from '../hooks/tags'
+import { extractReview, extractTag } from '../hooks/tags'
 
 test('tag no fim', () => {
   expect(extractTag('corrige isso #pesado')).toEqual({ text: 'corrige isso', tag: 'pesado', count: 1 })
@@ -36,4 +36,13 @@ test('tag não destrói a indentação do resto do prompt', () => {
   const code = 'conserta:\n```py\ndef f():\n    if x:\n        return 1\n```'
   expect(extractTag(`#pesado ${code}`)).toEqual({ text: code, tag: 'pesado', count: 1 })
   expect(extractTag(`${code}\n#max`).text).toBe(code)
+})
+
+test('#revisao do usuário: primeira linha não vazia ou linha só dela, fora de bloco de código', () => {
+  expect(extractReview('revise o plano #revisao')).toEqual({ text: 'revise o plano', isReview: true })
+  expect(extractReview('revise o plano\n#revisao')).toEqual({ text: 'revise o plano', isReview: true })
+  const prose = 'veja o plano\na tag #revisao em prosa não vale'
+  expect(extractReview(prose)).toEqual({ text: prose, isReview: false })
+  const fenced = 'olhe:\n```\n#revisao\n```'
+  expect(extractReview(fenced)).toEqual({ text: fenced, isReview: false })
 })

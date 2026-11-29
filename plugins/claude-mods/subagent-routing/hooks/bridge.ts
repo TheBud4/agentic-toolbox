@@ -1,3 +1,4 @@
+import type { GeminiCall } from './delegation'
 import type { RouteConfig } from './tiers'
 
 export const GEMINI_TOOL_NAME = 'gemini_run'
@@ -10,18 +11,13 @@ export const OWN_AGENT_PREFIX = 'subagent-routing:'
 export const GEMINI_TOOL_SPEC = {
   name: GEMINI_TOOL_NAME,
   description:
-    'Roda uma tarefa no Gemini (Antigravity) pelo motor do subagent-routing e devolve o JSON dele. Só o subagente ponte `subagent-routing:gemini` a usa; chame uma vez, com os campos do bloco <gemini-run>.',
+    'Roda no Gemini (Antigravity) a delegação guardada pelo subagent-routing e devolve o JSON do motor. Só o subagente ponte `subagent-routing:gemini` a usa; chame uma vez, com o id do bloco <gemini-run>.',
   inputSchema: {
     type: 'object',
     properties: {
-      modelo: { type: 'string', description: 'Id do modelo Gemini (campo modelo do bloco).' },
-      modo: { type: 'string', enum: ['escrita', 'leitura'], description: 'Campo modo do bloco.' },
-      tarefa: { type: 'string', description: 'O texto abaixo do bloco, sem mudanças.' },
-      verificar: { type: 'string', description: 'Campo verificar do bloco; omita se não houver.' },
-      escalar: { type: 'array', items: { type: 'string' }, description: 'Campo escalar do bloco, separado por vírgulas; omita se não houver.' },
-      revisao: { type: 'boolean', description: 'true quando o campo revisao do bloco é "sim".' },
+      id: { type: 'string', description: 'O valor da linha id do bloco <gemini-run>, sem mudanças.' },
     },
-    required: ['modelo', 'modo', 'tarefa'],
+    required: ['id'],
   },
   isDeferred: false,
 } as const
@@ -29,12 +25,8 @@ export const GEMINI_TOOL_SPEC = {
 export const BRIDGE_PROMPT = [
   'Você é a ponte entre o Claude Code e o motor Gemini do subagent-routing. Não resolve a tarefa: só a repassa.',
   '',
-  'A mensagem começa com um bloco <gemini-run>…</gemini-run>, uma chave por linha (modelo, modo, verificar, escalar, revisao, tipo), e depois dele vem o texto da tarefa.',
-  `Chame a ferramenta ${GEMINI_TOOL_FULL} uma única vez, mapeando o bloco para os campos:`,
-  '- modelo, modo e verificar: o valor da linha, sem mudar nada (verificar só existe se a linha existir; é um comando de shell, copie-o inteiro, com aspas, pipes e --).',
-  '- escalar: um array com os ids da linha, separados nas vírgulas; omita o campo se a linha não existir.',
-  '- revisao: true quando a linha diz "sim"; false quando diz "nao".',
-  '- tarefa: todo o texto abaixo do bloco, exatamente como veio.',
+  'A mensagem começa com um bloco <gemini-run>…</gemini-run> com uma linha id: <valor>; o texto depois do bloco é a tarefa, só para referência (o motor já a tem).',
+  `Chame a ferramenta ${GEMINI_TOOL_FULL} uma única vez, com o campo id igual ao valor da linha id, sem mudar nada.`,
   '',
   'Depois responda com uma linha de resumo (status e, se houver, a branch) e, em seguida, o JSON recebido da ferramenta, inteiro e sem mudanças. Não chame outra ferramenta, não refaça a chamada, não comente além disso.',
 ].join('\n')
@@ -53,21 +45,41 @@ export function failureJson(reason: string): string {
   return JSON.stringify({ status: 'falhou', motivo: reason, escalar: true })
 }
 
-/** Lê os campos da ferramenta; string é o motivo da recusa. */
-export function parseToolInput(e: Record<string, unknown>): EngineInput | string {
-  const { modelo, modo, tarefa, verificar, escalar, revisao } = e
-  if (typeof modelo !== 'string' || modelo.trim() === '') return 'gemini_run: falta o campo modelo'
-  if (modo !== 'escrita' && modo !== 'leitura') return 'gemini_run: modo deve ser "escrita" ou "leitura"'
-  if (typeof tarefa !== 'string' || tarefa.trim() === '') return 'gemini_run: falta o campo tarefa'
-  const escalation = Array.isArray(escalar) ? escalar.filter((id): id is string => typeof id === 'string' && id !== '') : []
-  return {
-    model: modelo.trim(),
-    mode: modo,
-    task: tarefa,
-    verify: typeof verificar === 'string' && verificar.trim() !== '' ? verificar : null,
-    escalation,
-    review: revisao === true || revisao === 'sim',
+/** Lê o id da ferramenta; `{ reason }` é o motivo da recusa. */
+export function parseToolId(e: Record<string, unknown>): { id: string } | { reason: string } {
+  const { id } = e
+  if (typeof id !== 'string' || id.trim() === '') return { reason: 'gemini_run: falta o campo id' }
+  return { id: id.trim() }
+}
+
+/** A entrada do motor a partir da chamada guardada pelo hook do Agent. */
+export function engineInputOf(call: GeminiCall, task: string): EngineInput {
+  return { model: call.model, mode: call.mode, task, verify: call.verify, escalation: call.escalation, review: call.review }
+}
+
+/** Id de uma delegação guardada: não precisa ser segredo, só não se repetir na sessão. */
+export function newRunId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+/** Por quanto tempo uma cota esgotada desliga o Gemini (o Antigravity renova por janela de 5 h). */
+export const QUOTA_PAUSE_MS = 60 * 60 * 1000
+
+/**
+ * Se o JSON do motor diz que o Gemini está indisponível (cota, login, agy ou bwrap ausente), o
+ * motivo e se a pausa tem prazo (só a cota); `null` para qualquer outra resposta.
+ */
+export function unavailabilityOf(engineJson: string): { motivo: string; isTimed: boolean } | null {
+  let motivo: unknown
+  try {
+    motivo = (JSON.parse(engineJson) as { motivo?: unknown }).motivo
+  } catch {
+    return null
   }
+  if (typeof motivo !== 'string') return null
+  if (/^cota do Gemini esgotada/.test(motivo)) return { motivo, isTimed: true }
+  if (/^(agy sem login|agy não encontrado|bwrap não encontrado)/.test(motivo)) return { motivo, isTimed: false }
+  return null
 }
 
 /** Argv do motor. Cada valor é um elemento próprio (sem shell): o `verificar` chega intacto. */

@@ -267,34 +267,110 @@ describe('/route', () => {
     mock.store(on, { config: { tiers: { leve: { model: 'gpt', effort: 'x' } } } })
     const toasts = captureToasts(on)
     const seen = captureAgent(on)
+    const spawned = engineSays(on, ENGINE_JSON)
     await $.tool.call(agent({ subagent_type: 'Explore', model: 'haiku' }))
     // o nível inválido volta ao padrão (Gemini): a chamada vai à ponte
-    expect(String(seen[0]?.prompt)).toContain('modelo: gemini-4-hydrogen-medium')
+    await runBridge($, seen[0])
+    expect(argOf(spawned[0], '--modelo')).toBe('gemini-4-hydrogen-medium')
     expect(toasts.filter(t => t.includes('configuração com campos inválidos'))).toHaveLength(1)
   })
 })
 
 const GEMINI_TOOL = 'mcp__subagent-routing__gemini_run'
 const WRITE_PROMPT = 'Implementar o botão de sair na tela de perfil.\nverificar: `npm test -- --grep "a b" | tail -5`'
+const ENGINE_JSON = '{"modelo":"gemini-4-hydrogen-high","modo":"escrita","status":"concluido","escalar":false}'
 
 function ranOf(e: Seen): string {
   return String(e.prompt)
 }
 
+/** O id que o hook pôs no cabeçalho da ponte. */
+function idOf(e: Seen | undefined): string {
+  return /^id: (\S+)$/m.exec(String(e?.prompt))?.[1] ?? ''
+}
+
+type Spawned = { argv: readonly string[]; input: string | undefined }
+
+function engineSays(on: On, stdout: string, code: number | null = 0): Spawned[] {
+  const spawned: Spawned[] = []
+  on('process.spawn', async function* (_$, e) {
+    spawned.push({ argv: e.argv, input: e.input })
+    for (const text of [stdout.slice(0, 10), stdout.slice(10)]) {
+      if (text !== '') yield { stream: 'stdout' as const, text }
+    }
+    return { value: { code, signal: null } }
+  })
+  return spawned
+}
+
+/** A ponte chamando a ferramenta com o id do cabeçalho, de dentro do subagente. */
+function bridgeCall(id: string, fields: Record<string, unknown> = {}) {
+  return { tool: GEMINI_TOOL, tool_use_id: 'g1', id, agentId: 'ponte-1', ...fields } as never
+}
+
+async function runBridge($: { tool: { call: (input: never) => Promise<unknown> } }, e: Seen | undefined): Promise<Record<string, unknown>> {
+  const out = (await $.tool.call(bridgeCall(idOf(e)))) as { result?: unknown }
+  return JSON.parse(String(out.result)) as Record<string, unknown>
+}
+
+function argOf(spawned: Spawned | undefined, flag: string): string | undefined {
+  const argv = spawned?.argv ?? []
+  const index = argv.indexOf(flag)
+  return index === -1 ? undefined : argv[index + 1]
+}
+
 describe('tool.call de Agent com o Gemini', () => {
-  test('nível Gemini reescreve para a ponte', async ($, on) => {
+  test('nível Gemini reescreve para a ponte; o cabeçalho leva só o id e o motor recebe a chamada guardada', async ($, on) => {
     mock.store(on)
     const seen = captureAgent(on)
     const toasts = captureToasts(on)
+    const spawned = engineSays(on, ENGINE_JSON)
     await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet', description: 'sair do perfil' }))
     expect(seen[0]).toMatchObject({ subagent_type: 'subagent-routing:gemini', model: 'haiku', effort: 'low' })
-    expect(ranOf(seen[0] ?? {}).startsWith('<gemini-run>')).toBe(true)
-    expect(ranOf(seen[0] ?? {})).toContain('modelo: gemini-4-hydrogen-high')
-    expect(ranOf(seen[0] ?? {})).toContain('modo: escrita')
-    expect(ranOf(seen[0] ?? {})).toContain('verificar: npm test -- --grep "a b" | tail -5')
-    expect(ranOf(seen[0] ?? {})).toContain('escalar: gemini-4-neon-high')
-    expect(ranOf(seen[0] ?? {}).endsWith('Implementar o botão de sair na tela de perfil.')).toBe(true)
+    const prompt = ranOf(seen[0] ?? {})
+    expect(prompt.startsWith('<gemini-run>\nid: ')).toBe(true)
+    expect(prompt).not.toContain('modelo:')
+    expect(prompt).not.toContain('verificar:')
+    expect(prompt.endsWith('Implementar o botão de sair na tela de perfil.')).toBe(true)
     expect(toasts).toContain('→ gemini-4-hydrogen-high · "sair do perfil" · principal')
+    const out = await runBridge($, seen[0])
+    expect(out).toMatchObject({ status: 'concluido' })
+    expect(spawned[0]?.argv.slice(1)).toEqual([
+      '--modelo', 'gemini-4-hydrogen-high',
+      '--modo', 'escrita',
+      '--verificar', 'npm test -- --grep "a b" | tail -5',
+      '--escalar', 'gemini-4-neon-high',
+      '--timeout-execucao', '1200',
+      '--timeout-total', '3600',
+    ])
+    expect(spawned[0]?.input).toBe('Implementar o botão de sair na tela de perfil.')
+  })
+
+  test('o id vale uma vez só; id desconhecido e chamada fora de um subagente são recusados sem rodar o motor', async ($, on) => {
+    mock.store(on)
+    const seen = captureAgent(on)
+    const spawned = engineSays(on, ENGINE_JSON)
+    await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet' }))
+    const id = idOf(seen[0])
+    const fromMain = JSON.parse(String(((await $.tool.call(bridgeCall(id, { agentId: undefined }))) as { result?: unknown }).result))
+    expect(fromMain).toMatchObject({ status: 'falhou', escalar: true })
+    expect(spawned).toHaveLength(0)
+    await runBridge($, seen[0])
+    expect(spawned).toHaveLength(1)
+    const again = await runBridge($, seen[0])
+    expect(again).toMatchObject({ status: 'falhou', escalar: true })
+    expect(String(again.motivo)).toContain('id')
+    const unknown = JSON.parse(String(((await $.tool.call(bridgeCall('nao-existe'))) as { result?: unknown }).result))
+    expect(unknown).toMatchObject({ status: 'falhou', escalar: true })
+    expect(spawned).toHaveLength(1)
+  })
+
+  test('isolation pedida fica no Claude do nível', async ($, on) => {
+    mock.store(on)
+    const seen = captureAgent(on)
+    await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet', isolation: 'worktree' }))
+    expect(seen[0]).toMatchObject({ model: 'sonnet', effort: 'high', isolation: 'worktree' })
+    expect(seen[0]?.subagent_type).toBe(undefined)
   })
 
   test('#claude vai ao Claude do nível', async ($, on) => {
@@ -343,9 +419,12 @@ describe('tool.call de Agent com o Gemini', () => {
   test('a decisão enxerga o prompt sem a linha verificar (palavra pesada do comando não eleva)', async ($, on) => {
     mock.store(on)
     const seen = captureAgent(on)
+    const spawned = engineSays(on, ENGINE_JSON)
     await $.tool.call(agent({ model: 'haiku', prompt: 'Resumir o README.\nverificar: `grep deadlock docs/x.md`' }))
-    expect(ranOf(seen[0] ?? {})).toContain('modelo: gemini-4-hydrogen-medium')
-    expect(ranOf(seen[0] ?? {})).toContain('modo: leitura')
+    await runBridge($, seen[0])
+    expect(argOf(spawned[0], '--modelo')).toBe('gemini-4-hydrogen-medium')
+    // com a linha verificar, a delegação é de escrita mesmo sem verbo de escrita
+    expect(argOf(spawned[0], '--modo')).toBe('escrita')
   })
 
   test('#revisao do usuário vale no turno e some do texto', async ($, on) => {
@@ -357,14 +436,34 @@ describe('tool.call de Agent com o Gemini', () => {
     })
     on('turn.complete', () => ({ text: '' }))
     const seen = captureAgent(on)
+    const spawned = engineSays(on, ENGINE_JSON)
     await $.prompt.submit({ text: 'revise o plano #revisao', origin: { kind: 'composer' }, wait: false } as never)
     expect(submitted).toBe('revise o plano')
     await $.tool.call(agent({ model: 'haiku', prompt: 'Revisar o plano.' }))
-    expect(ranOf(seen[0] ?? {})).toContain('modelo: gemini-4-neon-xhigh')
-    expect(ranOf(seen[0] ?? {})).toContain('revisao: sim')
+    await runBridge($, seen[0])
+    expect(argOf(spawned[0], '--modelo')).toBe('gemini-4-neon-xhigh')
+    expect(spawned[0]?.argv).toContain('--revisao')
     await $.turn.complete(turnEnd({}))
     await $.tool.call(agent({ model: 'haiku', prompt: 'Revisar o plano.' }))
-    expect(ranOf(seen[1] ?? {})).toContain('modelo: gemini-4-hydrogen-medium')
+    await runBridge($, seen[1])
+    expect(argOf(spawned[1], '--modelo')).toBe('gemini-4-hydrogen-medium')
+  })
+
+  test('#revisao do usuário no meio da prosa não é tag', async ($, on) => {
+    mock.store(on)
+    let submitted = ''
+    on('prompt.submit', ($, e) => {
+      submitted = e.text
+      return { text: e.text }
+    })
+    const seen = captureAgent(on)
+    const spawned = engineSays(on, ENGINE_JSON)
+    const text = 'veja o plano\ncomo combinamos, a tag #revisao não deve valer aqui'
+    await $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false } as never)
+    expect(submitted).toBe(text)
+    await $.tool.call(agent({ model: 'haiku', prompt: 'Revisar o plano.' }))
+    await runBridge($, seen[0])
+    expect(argOf(spawned[0], '--modelo')).toBe('gemini-4-hydrogen-medium')
   })
 
   test('#revisao e nível juntos: as duas tags valem e saem do texto', async ($, on) => {
@@ -375,58 +474,134 @@ describe('tool.call de Agent com o Gemini', () => {
       return { text: e.text }
     })
     const seen = captureAgent(on)
+    const spawned = engineSays(on, ENGINE_JSON)
     await $.prompt.submit({ text: 'olhe #pesado isso #revisao', origin: { kind: 'composer' }, wait: false } as never)
     expect(submitted).toBe('olhe isso')
     await $.tool.call(agent({ model: 'haiku', prompt: 'Revisar o plano.' }))
-    expect(ranOf(seen[0] ?? {})).toContain('modelo: gemini-4-neon-xhigh')
+    await runBridge($, seen[0])
+    expect(argOf(spawned[0], '--modelo')).toBe('gemini-4-neon-xhigh')
   })
 })
 
-const ENGINE_JSON = '{"modelo":"gemini-4-hydrogen-high","modo":"escrita","status":"concluido","escalar":false}'
+const QUOTA_JSON = '{"modelo":"gemini-4-hydrogen-high","modo":"escrita","status":"falhou","motivo":"cota do Gemini esgotada","escalar":true}'
+const LOGIN_JSON = '{"modelo":"gemini-4-hydrogen-high","modo":"escrita","status":"falhou","motivo":"agy sem login (rode agy e entre na conta)","escalar":true}'
 
-type Spawned = { argv: readonly string[]; input: string | undefined }
-
-function engineSays(on: On, stdout: string, code: number | null = 0): Spawned[] {
-  const spawned: Spawned[] = []
-  on('process.spawn', async function* (_$, e) {
-    spawned.push({ argv: e.argv, input: e.input })
-    for (const text of [stdout.slice(0, 10), stdout.slice(10)]) {
-      if (text !== '') yield { stream: 'stdout' as const, text }
-    }
-    return { value: { code, signal: null } }
+function sessionStartMocks(on: On, missing: string[] = [], isToolRegisterFailing = false) {
+  on('command.register', async (_$, e) => ({ value: { command: e.name } }))
+  on('tool.register', async (_$, e) => {
+    if (isToolRegisterFailing) throw new Error('recusado')
+    return { value: { tool: `mcp__subagent-routing__${e.name}` } }
   })
-  return spawned
+  on('agent.register', async (_$, e) => ({ value: { type: `subagent-routing:${e.name}` } as never }))
+  on('process.run', async (_$, e) => {
+    const isMissing = missing.some(name => e.argv.join(' ').includes(`command -v ${name}`))
+    return { value: { exitCode: isMissing ? 1 : 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('session.start', async (_$, e) => ({ cwd: e.cwd }))
 }
 
-function geminiRun(fields: Record<string, unknown>) {
-  return { tool: GEMINI_TOOL, tool_use_id: 'g1', modelo: 'gemini-4-hydrogen-high', modo: 'escrita', tarefa: 'fazer X', ...fields } as never
+const START = { cwd: '/tmp', surface: 'terminal', isInteractive: true } as never
+
+describe('Gemini indisponível', () => {
+  test('agy ausente no início da sessão: delegações vão ao Claude do nível, com um toast só', async ($, on) => {
+    mock.store(on)
+    sessionStartMocks(on, ['agy'])
+    const seen = captureAgent(on)
+    const toasts = captureToasts(on)
+    await $.session.start(START)
+    await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet' }))
+    await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet' }))
+    expect(seen[0]).toMatchObject({ model: 'sonnet', effort: 'high' })
+    expect(seen[0]?.subagent_type).toBe(undefined)
+    expect(seen[1]?.subagent_type).toBe(undefined)
+    expect(toasts.filter(t => t.includes('Gemini desligado'))).toHaveLength(1)
+    expect(toasts.find(t => t.includes('Gemini desligado'))).toContain('agy')
+  })
+
+  test('bwrap ausente também desliga', async ($, on) => {
+    mock.store(on)
+    sessionStartMocks(on, ['bwrap'])
+    const seen = captureAgent(on)
+    await $.session.start(START)
+    await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet' }))
+    expect(seen[0]?.subagent_type).toBe(undefined)
+  })
+
+  test('registro da ferramenta falhou: desliga', async ($, on) => {
+    mock.store(on)
+    sessionStartMocks(on, [], true)
+    const seen = captureAgent(on)
+    await $.session.start(START)
+    await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet' }))
+    expect(seen[0]?.subagent_type).toBe(undefined)
+  })
+
+  test('tudo presente no início: segue no Gemini', async ($, on) => {
+    mock.store(on)
+    sessionStartMocks(on)
+    const seen = captureAgent(on)
+    await $.session.start(START)
+    await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet' }))
+    expect(seen[0]?.subagent_type).toBe('subagent-routing:gemini')
+  })
+
+  test('cota esgotada: Claude por uma hora, depois volta ao Gemini', async ($, on) => {
+    const clock = mock.clock(on, { now: 1_000_000 })
+    mock.store(on)
+    const seen = captureAgent(on)
+    engineSays(on, QUOTA_JSON)
+    await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet' }))
+    await runBridge($, seen[0])
+    await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet' }))
+    expect(seen[1]?.subagent_type).toBe(undefined)
+    expect(seen[1]).toMatchObject({ model: 'sonnet', effort: 'high' })
+    await clock.advance(61 * 60 * 1000)
+    await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet' }))
+    expect(seen[2]?.subagent_type).toBe('subagent-routing:gemini')
+  })
+
+  test('sem login: Claude até o fim da sessão', async ($, on) => {
+    const clock = mock.clock(on, { now: 1_000_000 })
+    mock.store(on)
+    const seen = captureAgent(on)
+    engineSays(on, LOGIN_JSON)
+    await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet' }))
+    await runBridge($, seen[0])
+    await clock.advance(5 * 60 * 60 * 1000)
+    await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet' }))
+    expect(seen[1]?.subagent_type).toBe(undefined)
+  })
+})
+
+/** Delegação de escrita roteada à ponte; devolve o que o hook mandou adiante. */
+async function delegate($: { tool: { call: (input: never) => Promise<unknown> } }, on: On, fields: Record<string, unknown> = {}): Promise<Seen | undefined> {
+  const seen = captureAgent(on)
+  await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet', ...fields }))
+  return seen[0]
+}
+
+function geminiRun(e: Seen | undefined) {
+  return bridgeCall(idOf(e))
 }
 
 describe('ferramenta gemini_run', () => {
   test('chama o motor com o verificar intacto e responde o JSON dele', async ($, on) => {
     mock.store(on)
     const spawned = engineSays(on, ENGINE_JSON)
-    const verify = 'npm test -- --grep "a b" | tail -5'
-    const out = await $.tool.call(geminiRun({ verificar: verify, escalar: ['gemini-4-neon-high'] }))
+    const out = await $.tool.call(geminiRun(await delegate($, on)))
     expect(out).toMatchObject({ result: ENGINE_JSON })
-    const { argv, input } = spawned[0] ?? { argv: [], input: undefined }
+    const { argv } = spawned[0] ?? { argv: [] }
     expect(argv[0]?.endsWith('/bin/gemini-run')).toBe(true)
-    expect(argv.slice(1)).toEqual([
-      '--modelo', 'gemini-4-hydrogen-high',
-      '--modo', 'escrita',
-      '--verificar', verify,
-      '--escalar', 'gemini-4-neon-high',
-      '--timeout-execucao', '1200',
-      '--timeout-total', '3600',
-    ])
-    expect(input).toBe('fazer X')
+    expect(argOf(spawned[0], '--verificar')).toBe('npm test -- --grep "a b" | tail -5')
   })
 
   test('revisão liga --revisao e os timeouts vêm da config', async ($, on) => {
     mock.store(on)
     const spawned = engineSays(on, ENGINE_JSON)
+    const seen = captureAgent(on)
     await $.command.run(routeCommand('defaults'))
-    await $.tool.call(geminiRun({ modelo: 'gemini-4-neon-xhigh', modo: 'leitura', revisao: true }))
+    await $.tool.call(agent({ prompt: 'Revisar o plano. #revisao', model: 'haiku' }))
+    await $.tool.call(geminiRun(seen[0]))
     expect(spawned[0]?.argv.slice(1)).toEqual([
       '--modelo', 'gemini-4-neon-xhigh', '--modo', 'leitura', '--revisao',
       '--timeout-execucao', '1200', '--timeout-total', '3600',
@@ -438,7 +613,7 @@ describe('ferramenta gemini_run', () => {
     on('process.spawn', async function* () {
       throw new Error('spawn gemini-run ENOENT')
     })
-    const out = await $.tool.call(geminiRun({}))
+    const out = await $.tool.call(geminiRun(await delegate($, on)))
     const text = String((out as { result?: unknown }).result)
     expect(text).toContain('"escalar":true')
     expect(JSON.parse(text)).toMatchObject({ status: 'falhou', escalar: true })
@@ -448,14 +623,14 @@ describe('ferramenta gemini_run', () => {
   test('saída que não é JSON vira JSON de escalonamento', async ($, on) => {
     mock.store(on)
     engineSays(on, 'oops: não é json')
-    const parsed = JSON.parse(String(((await $.tool.call(geminiRun({}))) as { result?: unknown }).result))
+    const parsed = JSON.parse(String(((await $.tool.call(geminiRun(await delegate($, on)))) as { result?: unknown }).result))
     expect(parsed).toMatchObject({ status: 'falhou', escalar: true })
   })
 
   test('motor com código de saída de uso errado vira JSON de escalonamento', async ($, on) => {
     mock.store(on)
     engineSays(on, '', 2)
-    const parsed = JSON.parse(String(((await $.tool.call(geminiRun({}))) as { result?: unknown }).result))
+    const parsed = JSON.parse(String(((await $.tool.call(geminiRun(await delegate($, on)))) as { result?: unknown }).result))
     expect(parsed).toMatchObject({ status: 'falhou', escalar: true })
     expect(parsed.motivo).toContain('2')
   })
@@ -463,7 +638,7 @@ describe('ferramenta gemini_run', () => {
   test('entrada inválida da ponte vira JSON de escalonamento sem rodar o motor', async ($, on) => {
     mock.store(on)
     const spawned = engineSays(on, ENGINE_JSON)
-    const parsed = JSON.parse(String(((await $.tool.call(geminiRun({ modo: 'voar' }))) as { result?: unknown }).result))
+    const parsed = JSON.parse(String(((await $.tool.call(bridgeCall('', { id: 42 }))) as { result?: unknown }).result))
     expect(parsed).toMatchObject({ status: 'falhou', escalar: true })
     expect(spawned).toHaveLength(0)
   })
@@ -486,7 +661,7 @@ describe('session.start', () => {
     on('session.start', async (_$, e) => ({ cwd: e.cwd }))
     await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
     expect(tools[0]).toMatchObject({ name: 'gemini_run', isDeferred: false })
-    expect(tools[0]?.inputSchema).toMatchObject({ required: ['modelo', 'modo', 'tarefa'] })
+    expect(tools[0]?.inputSchema).toMatchObject({ required: ['id'] })
     expect(agents[0]).toMatchObject({
       name: 'gemini', model: 'haiku', effort: 'low', maxTurns: 3, tools: [GEMINI_TOOL],
     })

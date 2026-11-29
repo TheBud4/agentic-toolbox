@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { bridgeHeader, geminiCall, parseDelegation, type GeminiCall } from '../hooks/delegation'
+import { bridgeHeader, geminiCall, parseDelegation } from '../hooks/delegation'
 import { DEFAULT_CONFIG, cloneConfig, decide, type DecideInput, type RouteDecision } from '../hooks/tiers'
 
 const BASE: DecideInput = {
@@ -73,6 +73,21 @@ describe('parseDelegation', () => {
     expect(parsed.prompt).toBe('use #claudex e a#claude')
   })
 
+  test('tag só vale na primeira linha não vazia ou numa linha só dela', () => {
+    expect(parseDelegation('\n\n#claude implemente X')).toMatchObject({ prompt: '\n\nimplemente X', forceClaude: true })
+    expect(parseDelegation('Revise o diff.\n\n#revisao')).toMatchObject({ prompt: 'Revise o diff.', review: true })
+    expect(parseDelegation('Implemente X.\n#claude #revisao\nY')).toMatchObject({ prompt: 'Implemente X.\nY', forceClaude: true, review: true })
+    const prose = 'Implemente X.\nNo README, a tag #claude e a #revisao aparecem em prosa.'
+    expect(parseDelegation(prose)).toEqual({ prompt: prose, forceClaude: false, review: false, verify: null })
+  })
+
+  test('tag dentro de bloco de código cercado não conta', () => {
+    const fenced = 'Corrija o script:\n```sh\n#claude\necho #revisao\n```'
+    expect(parseDelegation(fenced)).toEqual({ prompt: fenced, forceClaude: false, review: false, verify: null })
+    const opening = '```\n#revisao\n```\nfaça'
+    expect(parseDelegation(opening)).toMatchObject({ prompt: opening, review: false })
+  })
+
   test('prompt sem nada especial passa intacto', () => {
     expect(parseDelegation('  ler o README\n  e resumir')).toEqual({
       prompt: '  ler o README\n  e resumir', forceClaude: false, review: false, verify: null,
@@ -95,6 +110,12 @@ describe('geminiCall', () => {
   test('Explore em leve: leitura, sem escalonamento', () => {
     expect(call({ subagentType: 'Explore', model: 'haiku' }, 'achar o token')).toMatchObject({
       model: 'gemini-4-hydrogen-medium', mode: 'leitura', escalation: [], originalType: 'Explore',
+    })
+  })
+
+  test('com a linha verificar, a delegação é de escrita mesmo sem verbo de escrita', () => {
+    expect(call({}, 'o parser precisa aceitar vírgulas\nverificar: `npm test`')).toMatchObject({
+      mode: 'escrita', verify: 'npm test', escalation: ['gemini-4-neon-high'],
     })
   })
 
@@ -154,30 +175,7 @@ describe('geminiCall', () => {
 })
 
 describe('bridgeHeader', () => {
-  const full: GeminiCall = {
-    model: 'gemini-4-hydrogen-high', mode: 'escrita', verify: 'npm test | tail -5',
-    escalation: ['gemini-4-neon-high', 'gemini-4-neon-xhigh'], review: false, originalType: 'general-purpose',
-  }
-
-  test('uma chave por linha dentro de <gemini-run>', () => {
-    expect(bridgeHeader(full)).toBe(
-      [
-        '<gemini-run>',
-        'modelo: gemini-4-hydrogen-high',
-        'modo: escrita',
-        'verificar: npm test | tail -5',
-        'escalar: gemini-4-neon-high,gemini-4-neon-xhigh',
-        'revisao: nao',
-        'tipo: general-purpose',
-        '</gemini-run>',
-      ].join('\n'),
-    )
-  })
-
-  test('sem verificação nem cadeia, as linhas somem; revisão aparece', () => {
-    const text = bridgeHeader({ ...full, mode: 'leitura', verify: null, escalation: [], review: true })
-    expect(text).not.toContain('verificar:')
-    expect(text).not.toContain('escalar:')
-    expect(text).toContain('revisao: sim')
+  test('o cabeçalho leva só o id da chamada guardada', () => {
+    expect(bridgeHeader('abc123')).toBe('<gemini-run>\nid: abc123\n</gemini-run>')
   })
 })
