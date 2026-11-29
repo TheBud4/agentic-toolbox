@@ -97,11 +97,12 @@ Do `$HOME` voltam só:
 Na escrita, só o worktree é gravável, e o `.git` dele não. Os comandos git do motor rodam fora do sandbox, com estas
 travas: presos ao git-dir lido antes do `agy`; sem hooks, fsmonitor nem assinatura; o `.git` do worktree só leitura no
 sandbox (se mudar mesmo assim, o motor para); e recusa de repositório aninhado. Depois de cada execução do `agy` e de
-cada verificação, se o worktree ganhou um `.git` abaixo da raiz (pasta, arquivo ou symlink), o motor não roda git
+cada verificação, se o worktree ganhou um `.git` abaixo da raiz (pasta, arquivo ou symlink, em qualquer caixa), o motor não roda git
 nenhum nele e devolve `falhou` com `escalar: true`, mantendo o worktree para inspeção. Sem isso, o `git add -A` desceria
 no repositório pelo gitlink, e o git filho leria a config dele (um `filter.<x>.clean`, por exemplo), escrita pelo
-Gemini. Repositórios aninhados que já existiam (um clone não rastreado copiado do repo) seguem aceitos, com o `.git`
-deles só leitura no sandbox. Comandos de shell liberados: `ls`, `find`, `grep`, `rg`, `wc`, `head`, `tail`,
+Gemini. Repositórios aninhados que já existiam (um clone não rastreado copiado do repo) seguem aceitos, mas ficam
+fora de todo `git status`/`add`/`clean` do motor (e, portanto, fora dos commits), e o `.git` deles, se for pasta ou
+arquivo, fica só leitura no sandbox. O git do motor também roda com `submodule.recurse=false`. Comandos de shell liberados: `ls`, `find`, `grep`, `rg`, `wc`, `head`, `tail`,
 `cat`, `git ls-files`, `git grep`; com `#revisao`, também `git diff`, `git log` e `git show`; e, na escrita, o
 comando de `verificar:`.
 
@@ -118,9 +119,10 @@ Limites conhecidos:
 - o bus de sistema do D-Bus (`/run/dbus/system_bus_socket`) continua alcançável: o resto do `/run` fica visível
   porque o `/etc/resolv.conf` aponta para lá;
 - `find -exec` e `rg --pre` funcionam dentro do sandbox;
-- o git do motor ainda lê o `.gitattributes` do worktree, que o Gemini escreve, e as configs confiáveis (a do repo e
-  o `~/.gitconfig`). Um `filter=lfs` com o filtro definido no `~/.gitconfig` faz o `git-lfs` (binário confiável)
-  rodar no host sobre arquivos do Gemini;
+- o git do motor ainda lê o `.gitattributes` do worktree, que o Gemini escreve, junto com as configs confiáveis (a
+  do repo e o `~/.gitconfig`). Qualquer filtro ou driver definido nelas (`filter.<x>`, `diff.<x>`, `merge.<x>`) pode
+  ser ligado pelo Gemini a arquivos dele. Um `filter=lfs`, por exemplo, faz o `git-lfs` (binário confiável) rodar no
+  host sobre esses arquivos;
 - uma verificação que cria um `.git` aninhado é recusada, mesmo que legítima: um `npm ci` com dependência git
   (`node_modules/x/.git`), por exemplo;
 - as travas do `~/.gemini` pulam o que for symlink ou ainda não existir quando o motor começa: isso fica gravável;

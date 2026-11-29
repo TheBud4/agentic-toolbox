@@ -299,17 +299,24 @@ Correção da revisão final da branch (2026-11-29, motor):
   rodando no sandbox (`find -exec`, ou uma verificação cujo código o Gemini escreveu) planta `N/` com índice próprio,
   `filter.evil.clean` no `N/.git/config` e um `.gitattributes`. O `git add -A` do motor desce em `N/` pelo gitlink, e
   o git filho lê a config de `N/`: o `-c core.fsmonitor=false` passa ao filho, mas o filtro não. Agora o motor lista
-  os `.git` com profundidade ≥ 2 no worktree (`find -mindepth 2 -name .git -prune`, sem seguir symlinks; tipo,
+  os `.git` com profundidade ≥ 2 no worktree (`find -mindepth 2 -iname .git -prune`, sem distinção de caixa por causa
+  de exFAT/vfat e ext4 casefold, e sem seguir symlinks; tipo,
   dispositivo:inode e caminho, mais o ctime nos symlinks) logo depois de criá-lo e copiar o estado sujo, antes do
   `agy`. Depois de cada `agy` e de cada verificação, antes de qualquer git no worktree (medir, commit, reset/clean da
   troca de modelo, limpeza), compara com essa lista. Um `.git` novo, sumido ou trocado, ou uma pasta que o `find` não
   lê, dá `falhou`, `escalar: true` ("o worktree ganhou um repositório git aninhado (<caminho>); o motor não roda git
   nele por segurança…"). O worktree fica, e a limpeza automática não roda. Os aninhados de partida (clones não
-  rastreados copiados do repo) seguem aceitos, com o `.git` deles (pasta ou arquivo) montado só leitura no sandbox.
+  rastreados copiados do repo) seguem aceitos. Eles ficam fora de todo `status`/`add`/`clean` do motor, desde o
+  commit "estado de partida", por pathspec `:(exclude,literal)<caminho>`: com isso, nenhum git filho entra neles, e
+  eles não vão para o índice nem para um commit. O `.git` deles, se for pasta ou arquivo, é montado só leitura. Só o
+  ro-bind não bastava: um `.git` symlink ou gitfile para outra pasta do worktree (`store/N.git`) ou um `include.path`
+  relativo deixava a config do aninhado gravável, e a revisão reproduziu isso com o `bwrap` real. O `GIT_SEGURO`
+  ganhou `-c submodule.recurse=false`, para o reset da troca de modelo não descer em submódulos.
   Não há checagem de gitlinks no índice: ele fica no git-dir sob a raiz, só leitura no sandbox, e só o git do motor o
-  muda. O que é garantido: git-dir fixo, sem hooks nem fsmonitor, `.git` só leitura, recusa de aninhado. Ressalvas:
-  o git do motor ainda lê o `.gitattributes` do Gemini com as configs confiáveis, então um `filter=lfs` do
-  `~/.gitconfig` roda o `git-lfs` (binário confiável) no host; uma verificação que cria `node_modules/x/.git`
+  muda. O que é garantido: git-dir fixo, sem hooks nem fsmonitor, `.git` só leitura, recusa de aninhado novo e
+  aninhados de partida fora do git do motor. Ressalvas: o git do motor ainda lê o `.gitattributes` do Gemini com as
+  configs confiáveis (do repo e `~/.gitconfig`), então qualquer filtro ou driver definido nelas pode ser ligado a
+  arquivos do Gemini (um `filter=lfs` roda o `git-lfs`, binário confiável, no host); uma verificação que cria `node_modules/x/.git`
   (`npm ci` com dependência git) passa a ser recusada; `GEMINI_TRAVADOS` pula entradas que são symlink ou que ainda
   não existem quando o motor começa.
 - **`~/.gemini` com executáveis e config só leitura** (decisão do usuário): `--ro-bind` por cima do bind gravável em

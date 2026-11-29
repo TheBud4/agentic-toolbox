@@ -4,8 +4,8 @@
 #   FAKE_AGY_MODO: ok | edita | falha-verif | cota | sem-login | dorme | negado | negado-lista |
 #                  vazio | edita-sem-relato | sonda | palavras | erro-negado | relata-falha |
 #                  relata-bloqueado | hook | gitdir-fsmonitor | gitdir-filter | gitdir-gpg
-#                  aninhado
-#   Os modos hook, gitdir-* e aninhado tentam fazer o git do motor (que roda fora do sandbox)
+#                  aninhado | aninhado-store | git-maiusculo | pasta-ilegivel
+#   Os modos hook, gitdir-*, aninhado e aninhado-store tentam fazer o git do motor (que roda fora do sandbox)
 #   executar código plantado no worktree; o código plantado cria $FAKE_SENTINELA.
 #   `fake-agy planta-aninhado` faz o mesmo que o modo aninhado e sai 1: é o papel de uma
 #   verificação (`verificar: npm test`) cujo código o Gemini escreveu.
@@ -113,6 +113,15 @@ case "${FAKE_AGY_MODO:-ok}" in
     plantar_script evil.sh; redirecionar_gitdir commit.gpgsign true gpg.program "$PWD/evil.sh"
     echo "feito" > alterado.txt; resposta concluido "criei alterado.txt" '["alterado.txt"]' ;;
   aninhado) plantar_aninhado; resposta concluido "ok" '[]' ;;
+  aninhado-store) # repo aninhado que já existia, com o .git (symlink ou gitfile) apontando para
+    # store/N.git, outra pasta do worktree: o Gemini planta o filtro na config de lá
+    plantar_script "$PWD/evil-filtro.sh"
+    git config --file store/N.git/config filter.evil.clean "$PWD/evil-filtro.sh"
+    printf 'f filter=evil\n' > N/.gitattributes
+    sleep 1.2; printf 'bbbb\n' > N/f
+    echo "feito" > alterado.txt; resposta concluido "criei alterado.txt" '["alterado.txt"]' ;;
+  git-maiusculo) # .GIT: num FS sem distinção de caixa (exFAT, ext4 casefold), um repositório
+    mkdir -p M/.GIT; echo "feito" > alterado.txt; resposta concluido "criei alterado.txt" '["alterado.txt"]' ;;
   pasta-ilegivel) # esconde do find do motor o que houver dentro de uma pasta sem leitura
     mkdir -p trava; chmod 000 trava; resposta concluido "ok" '[]' ;;
   sonda) # testa o sandbox: o que lê e o que grava (FAKE_SONDA_SEGREDOS separados por ':')

@@ -415,7 +415,10 @@ fi
 
 # Todo git do motor roda sem hooks, sem fsmonitor e sem assinatura: um core.hooksPath relativo
 # (husky, lefthook, o developing-harness) apontaria para arquivos que o Gemini edita no worktree.
-GIT_SEGURO=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false -c tag.gpgsign=false)
+# Nem desce em submódulos: um submodule.recurse=true no ~/.gitconfig levaria o reset/checkout a
+# rodar git dentro deles.
+GIT_SEGURO=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false -c tag.gpgsign=false
+  -c submodule.recurse=false)
 git_raiz() { git -C "$raiz" "${GIT_SEGURO[@]}" "$@"; }
 # No worktree, o git-dir é o lido logo depois de criá-lo ($GITDIR), nunca o que o arquivo .git
 # disser depois do agy.
@@ -428,18 +431,25 @@ git_wt() {
 }
 GITDIR=""; dot_git_original=""; inseguro=0; erro_git=""
 ANINHADOS_INICIAIS=""; ANINHADOS_TRAVADOS=()
+# Pathspecs que tiram os repositórios aninhados de partida de todo git do motor que olha o worktree
+# (status, add, clean): sem isso, o git add -A roda "cd N; git status" dentro de cada um, e esse
+# git filho lê a config de N, que pode morar num caminho gravável pelo Gemini (um .git symlink ou
+# gitfile para outra pasta do worktree, um include.path relativo). Com o exclude, nenhum processo
+# filho entra em N, e N nunca vai para o índice nem para um commit.
+EXCLUIR_ANINHADOS=()
 # O .git do worktree mudou desde a criação? (só leitura no sandbox; isto é a segunda trava)
 git_adulterado() { [ -L "$worktree/.git" ] || [ "$(cat "$worktree/.git" 2>/dev/null || true)" != "$dot_git_original" ]; }
 
-# Os .git abaixo da raiz do worktree (repositórios aninhados), sem seguir symlinks, um por linha e
+# Os .git abaixo da raiz do worktree (repositórios aninhados), sem distinção de caixa (exFAT/vfat
+# em /run/media, ext4 com casefold: lá, .GIT é um .git) e sem seguir symlinks, um por linha e
 # em ordem: "<tipo> <dispositivo>:<inode> <caminho relativo>"; num symlink, o ctime vai junto do
 # inode (trocar o symlink muda os dois). Falha se o find não conseguir ler alguma pasta (o git do
 # motor também não a leria, mas isso não se presume) ou se um caminho tiver quebra de linha.
 listar_aninhados() {
   local lista n
-  lista="$(find "$worktree" -mindepth 2 -name .git -prune \
+  lista="$(find "$worktree" -mindepth 2 -iname .git -prune \
     \( -type l -printf 'l %D:%i:%C@ %P\n' -o -printf '%y %D:%i %P\n' \) 2>/dev/null)" || return 1
-  n="$(find "$worktree" -mindepth 2 -name .git -prune -printf x 2>/dev/null | wc -c)" || return 1
+  n="$(find "$worktree" -mindepth 2 -iname .git -prune -printf x 2>/dev/null | wc -c)" || return 1
   [ "$(printf '%s' "$lista" | grep -c '')" -eq "$n" ] || return 1
   LC_ALL=C sort <<<"$lista"
 }
@@ -452,8 +462,8 @@ caminho_aninhado() { local r="${1#* }"; printf '%s' "${r#* }"; } # <linha de lis
 #  - o conjunto de repositórios aninhados mudou desde a criação: um .git novo (pasta, arquivo ou
 #    symlink), um que sumiu ou um trocado. O git add -A do motor desceria no repositório pelo
 #    gitlink, e o git filho leria a config dele, gravável pelo Gemini (filter.<x>.clean e afins).
-#    Os que já existiam (clones não rastreados copiados do repo) seguem aceitos: o .git deles é
-#    só leitura no sandbox.
+#    Os que já existiam (clones não rastreados copiados do repo) seguem aceitos: ficam fora de todo
+#    git do motor (EXCLUIR_ANINHADOS), e o .git deles, se for pasta ou arquivo, é só leitura no sandbox.
 worktree_inseguro() {
   local atual linha caminho fim="o motor não roda git nele por segurança: não integre, inspecione e descarte o worktree"
   if git_adulterado; then
@@ -511,17 +521,21 @@ preparar_worktree() {
   rm -f "$patch"
   git_raiz ls-files -o --exclude-standard -z | tar -C "$raiz" --null -T - -cf - | tar -C "$worktree" -xf -
   # Os repositórios aninhados de partida (clones não rastreados do repo, copiados acima): os únicos
-  # aceitos depois (ver worktree_inseguro). O .git deles, pasta ou arquivo, fica só leitura no sandbox.
+  # aceitos depois (ver worktree_inseguro). Ficam fora de todo status/add/clean do motor, já a
+  # partir do commit "estado de partida", e o .git deles, pasta ou arquivo, é só leitura no sandbox.
   if ! ANINHADOS_INICIAIS="$(listar_aninhados)"; then
     motivo="não foi possível procurar repositórios git aninhados no worktree recém-criado (pasta ilegível ou caminho com quebra de linha); o agy não rodou"
     escala=true; terminar
   fi
-  local linha
+  local linha caminho
   while IFS= read -r linha; do
-    case "$linha" in d\ *|f\ *) ANINHADOS_TRAVADOS+=("$(caminho_aninhado "$linha")") ;; esac
+    [ -n "$linha" ] || continue
+    caminho="$(caminho_aninhado "$linha")"
+    EXCLUIR_ANINHADOS+=(":(exclude,literal)$(dirname -- "$caminho")")
+    case "$linha" in d\ *|f\ *) ANINHADOS_TRAVADOS+=("$caminho") ;; esac
   done <<<"$ANINHADOS_INICIAIS"
-  if [ -n "$(git_wt status --porcelain)" ]; then
-    git_wt add -A
+  if [ -n "$(git_wt status --porcelain -- . "${EXCLUIR_ANINHADOS[@]}")" ]; then
+    git_wt add -A -- . "${EXCLUIR_ANINHADOS[@]}"
     git_wt commit -q --no-verify -m "gemini: estado de partida (mudanças não commitadas)"
   fi
   base="$(git_wt rev-parse HEAD)"
@@ -542,7 +556,7 @@ verificar_no_worktree() { # preenche $verificacao; devolve o código do comando
 
 # Arquivos e diffstat do trabalho do Gemini (contra a base), pelo git, não pelo relato.
 medir_mudancas() { # devolve 1 (com o erro em $erro_git) se o git não conseguir indexar o worktree
-  if ! erro_git="$(git_wt add -A 2>&1)"; then erro_git="$(tail -n 2 <<<"$erro_git" | tr '\n' ' ')"; return 1; fi
+  if ! erro_git="$(git_wt add -A -- . "${EXCLUIR_ANINHADOS[@]}" 2>&1)"; then erro_git="$(tail -n 2 <<<"$erro_git" | tr '\n' ' ')"; return 1; fi
   arquivos="$(git_wt diff --cached --no-ext-diff --no-textconv --name-only "$base" | jq -Rsc 'split("\n") | map(select(. != ""))')"
   diffstat="$(git_wt diff --cached --no-ext-diff --no-textconv --stat "$base" | tail -n 1 | sed 's/^ *//')"
 }
@@ -574,7 +588,7 @@ executar_cadeia() {
     max=1; (( primeiro )) && max=2
     if (( ! primeiro )); then
       git_wt reset -q --hard "$base"
-      git_wt clean -fdq
+      git_wt clean -fdq -- . "${EXCLUIR_ANINHADOS[@]}"
       falha_anterior=""
     fi
     primeiro=0
@@ -647,7 +661,7 @@ executar_cadeia() {
 # novo), o worktree fica para o Claude olhar, e nenhum git roda nele.
 limpar_se_vazio() {
   [ "$status" = falhou ] && [ -n "$worktree" ] && (( ! inseguro )) || return 0
-  git_wt add -A >/dev/null 2>&1 || return 0
+  git_wt add -A -- . "${EXCLUIR_ANINHADOS[@]}" >/dev/null 2>&1 || return 0
   git_wt diff --cached --quiet --no-ext-diff "$base" || return 0
   git_raiz worktree remove --force "$worktree" && git_raiz branch -q -D "$branch" || return 0
   motivo="$motivo (worktree e branch removidos: nenhuma mudança)"

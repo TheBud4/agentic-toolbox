@@ -605,7 +605,34 @@ assert_eq "aninhado pré-existente: concluido" "concluido" "$(campo .status)"
 [ "$(campo .commit)" != null ] && ok || nok "aninhado pré-existente: commit feito"
 assert_contains "aninhado pré-existente: .git dele só leitura no sandbox" "--ro-bind $WT/sub-existente/.git $WT/sub-existente/.git " "$ARGV"
 [ ! -e "$WT/sub-existente/.git/plantado" ] && ok || nok "aninhado pré-existente: nada gravado no .git dele"
+assert_eq "aninhado pré-existente: fora do commit" "" "$(git -C "$WT" ls-tree "$(campo .commit)" sub-existente)"
 rm -r -f "$REPO/sub-existente"
+# (e) Aninhado de partida com o .git apontando (symlink ou gitfile) para store/N.git, outra pasta
+# copiada para o worktree e gravável no sandbox: o Gemini planta o filtro lá e reescreve N/f. O git
+# do motor nunca entra em N (fica fora dos git add), e N não vai para o commit.
+SENT="$TMP/sentinela-store"; export FAKE_SENTINELA="$SENT"
+for variante in symlink gitfile; do
+  rm -f "$SENT"
+  git -C "$REPO" init -q N
+  printf 'aaaa\n' > "$REPO/N/f"
+  git -C "$REPO/N" add f
+  git -C "$REPO/N" -c user.name=T -c user.email=t@example.com commit -qm n
+  mkdir -p "$REPO/store"; mv "$REPO/N/.git" "$REPO/store/N.git"
+  if [ "$variante" = symlink ]; then ln -s ../store/N.git "$REPO/N/.git"; else printf 'gitdir: ../store/N.git\n' > "$REPO/N/.git"; fi
+  OUT="$(FAKE_AGY_MODO=aninhado-store TAREFA="Store $variante" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'test -f alterado.txt')"
+  WT="$(campo .worktree)"
+  [ ! -e "$SENT" ] && ok || nok "aninhado em store ($variante): o filtro plantado nunca roda"
+  assert_eq "aninhado em store ($variante): concluido" "concluido" "$(campo .status)"
+  [ "$(campo .commit)" != null ] && ok || nok "aninhado em store ($variante): commit feito"
+  assert_eq "aninhado em store ($variante): N fora do commit" "" "$(git -C "$WT" ls-tree "$(campo .commit)" N)"
+  assert_eq "aninhado em store ($variante): arquivos sem N" '["alterado.txt","evil-filtro.sh","store/N.git/config"]' "$(jq -c .arquivos <<<"$OUT")"
+  rm -r -f "$REPO/N" "$REPO/store"
+done
+# (f) .GIT com outra caixa: num FS sem distinção de caixa, é um repositório; recusado em qualquer FS.
+OUT="$(FAKE_AGY_MODO=git-maiusculo TAREFA="Git maiusculo" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'test -f alterado.txt')"
+assert_eq ".GIT: falhou" "falhou" "$(campo .status)"
+assert_contains ".GIT: motivo" "repositório git aninhado (M/.GIT)" "$(campo .motivo)"
+assert_eq ".GIT: sem commit" "null" "$(campo .commit)"
 
 echo "Resultado: $pass/$((pass + fail)) testes passaram ($fail falhas)"
 (( fail == 0 ))
