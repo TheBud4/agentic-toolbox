@@ -1,9 +1,27 @@
-import type { RouteEffort, RouteMode, RouteModel, RouteSource, RouteTarget, RouteTier } from '../types'
+import type {
+  ClaudeTarget,
+  GeminiModel,
+  GeminiTarget,
+  RouteEffort,
+  RouteMode,
+  RouteModel,
+  RouteSource,
+  RouteTarget,
+  RouteTier,
+} from '../types'
 
 export type ClassTier = Exclude<RouteTier, 'maximo'>
 
 export type RouteConfig = {
   tiers: Record<RouteTier, RouteTarget>
+  /** Alvo Claude de cada nível quando a tarefa é forçada ao Claude (`#claude`). */
+  claudeFallback: Record<ClassTier, ClaudeTarget>
+  /** Tipos de subagente que podem ir ao Gemini (`subagent_type` ausente é general-purpose). */
+  geminiAgents: string[]
+  /** Modelos Gemini tentados, em ordem, depois do modelo do nível. */
+  escalation: GeminiModel[]
+  reviewModel: GeminiModel
+  timeouts: { perRunMs: number; chainMs: number }
   heavyKeywords: string[]
   /** Contam em qualquer posição do texto. */
   writeVerbs: string[]
@@ -17,13 +35,28 @@ export const TIERS: readonly RouteTier[] = ['leve', 'medio', 'pesado', 'maximo']
 export const MODELS: readonly RouteModel[] = ['haiku', 'sonnet', 'opus', 'fable']
 export const EFFORTS: readonly RouteEffort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 
+export const GEMINI_MODELS: readonly GeminiModel[] = [
+  'gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh',
+  'gemini-4-neon-low', 'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-4-neon-xhigh',
+  'gemini-4-carbon-low', 'gemini-4-carbon-medium', 'gemini-4-carbon-high',
+]
+
 export const DEFAULT_CONFIG: RouteConfig = {
   tiers: {
+    leve: { provider: 'gemini', model: 'gemini-4-hydrogen-medium' },
+    medio: { provider: 'gemini', model: 'gemini-4-hydrogen-high' },
+    pesado: { provider: 'gemini', model: 'gemini-4-neon-high' },
+    maximo: { model: 'opus', effort: 'max' },
+  },
+  claudeFallback: {
     leve: { model: 'haiku', effort: 'high' },
     medio: { model: 'sonnet', effort: 'high' },
     pesado: { model: 'opus', effort: 'high' },
-    maximo: { model: 'opus', effort: 'max' },
   },
+  geminiAgents: ['general-purpose', 'Explore', 'Plan'],
+  escalation: ['gemini-4-neon-high'],
+  reviewModel: 'gemini-4-neon-xhigh',
+  timeouts: { perRunMs: 1200000, chainMs: 3600000 },
   heavyKeywords: [
     'debug', 'debugar', 'depurar', 'arquitetura', 'architecture', 'race',
     'race condition', 'condição de corrida', 'concorrência', 'concurrency',
@@ -81,8 +114,31 @@ export function parseTier(word: string): RouteTier | null {
   return (TIERS as readonly string[]).includes(w) ? (w as RouteTier) : null
 }
 
+/** Por que um modelo nunca é alvo (null: pode ser). Vale para qualquer id, mesmo desconhecido. */
+export function excludedReason(model: string): string | null {
+  const id = normalize(model).trim()
+  if (id.includes('flash')) return 'família em descontinuação'
+  if (id.startsWith('gemini-4-argon') || id.startsWith('gpt-oss')) return 'sai do Antigravity em 30/11/2026'
+  return null
+}
+
+export function isGeminiModel(value: unknown): value is GeminiModel {
+  return typeof value === 'string' && (GEMINI_MODELS as readonly string[]).includes(value)
+}
+
+export function isGeminiTarget(target: RouteTarget): target is GeminiTarget {
+  return target.provider === 'gemini'
+}
+
+/** `haiku/high` (Claude) ou `gemini-4-neon-high` (Gemini). */
+export function targetLabel(target: RouteTarget): string {
+  return isGeminiTarget(target) ? target.model : `${target.model}/${target.effort}`
+}
+
 export function parseTarget(spec: string): RouteTarget | null {
-  const [model, effort, ...rest] = normalize(spec).trim().split('/')
+  const id = normalize(spec).trim()
+  if (isGeminiModel(id)) return { provider: 'gemini', model: id }
+  const [model, effort, ...rest] = id.split('/')
   if (model === undefined || effort === undefined || rest.length > 0) return null
   if (!(MODELS as readonly string[]).includes(model)) return null
   if (!(EFFORTS as readonly string[]).includes(effort)) return null
@@ -93,13 +149,35 @@ export function cloneConfig(config: RouteConfig): RouteConfig {
   return JSON.parse(JSON.stringify(config)) as RouteConfig
 }
 
-function isTarget(value: unknown): value is RouteTarget {
+function isClaudeTarget(value: unknown): value is ClaudeTarget {
   if (typeof value !== 'object' || value === null) return false
-  const { model, effort } = value as Record<string, unknown>
+  const { provider, model, effort } = value as Record<string, unknown>
   return (
+    (provider === undefined || provider === 'claude') &&
     typeof model === 'string' && (MODELS as readonly string[]).includes(model) &&
     typeof effort === 'string' && (EFFORTS as readonly string[]).includes(effort)
   )
+}
+
+function isGeminiTargetValue(value: unknown): value is GeminiTarget {
+  if (typeof value !== 'object' || value === null) return false
+  const { provider, model } = value as Record<string, unknown>
+  return provider === 'gemini' && isGeminiModel(model) && excludedReason(model) === null
+}
+
+/** Alvo válido (Claude, com ou sem `provider`, ou Gemini permitido), normalizado; senão null. */
+function readTarget(value: unknown): RouteTarget | null {
+  if (isClaudeTarget(value)) return { model: value.model, effort: value.effort }
+  if (isGeminiTargetValue(value)) return { provider: 'gemini', model: value.model }
+  return null
+}
+
+function isAllowedGemini(value: unknown): value is GeminiModel {
+  return isGeminiModel(value) && excludedReason(value) === null
+}
+
+function isDuration(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= MAX_TIMER_MS
 }
 
 function isStringList(value: unknown): value is string[] {
@@ -120,10 +198,51 @@ export function mergeConfig(raw: unknown): { config: RouteConfig; isRepaired: bo
     for (const tier of TIERS) {
       const value = tiers[tier]
       if (value === undefined) continue
-      if (isTarget(value)) config.tiers[tier] = { model: value.model, effort: value.effort }
+      const target = readTarget(value)
+      if (target !== null) config.tiers[tier] = target
       else isRepaired = true
     }
   } else if (saved.tiers !== undefined) {
+    isRepaired = true
+  }
+
+  if (typeof saved.claudeFallback === 'object' && saved.claudeFallback !== null) {
+    const fallback = saved.claudeFallback as Record<string, unknown>
+    for (const tier of ['leve', 'medio', 'pesado'] as const) {
+      const value = fallback[tier]
+      if (value === undefined) continue
+      if (isClaudeTarget(value)) config.claudeFallback[tier] = { model: value.model, effort: value.effort }
+      else isRepaired = true
+    }
+  } else if (saved.claudeFallback !== undefined) {
+    isRepaired = true
+  }
+
+  if (saved.geminiAgents !== undefined) {
+    if (isStringList(saved.geminiAgents)) config.geminiAgents = [...saved.geminiAgents]
+    else isRepaired = true
+  }
+
+  if (saved.escalation !== undefined) {
+    if (Array.isArray(saved.escalation) && saved.escalation.every(isAllowedGemini)) {
+      config.escalation = [...(saved.escalation as GeminiModel[])]
+    } else {
+      isRepaired = true
+    }
+  }
+
+  if (saved.reviewModel !== undefined) {
+    if (isAllowedGemini(saved.reviewModel)) config.reviewModel = saved.reviewModel
+    else isRepaired = true
+  }
+
+  if (typeof saved.timeouts === 'object' && saved.timeouts !== null) {
+    const { perRunMs, chainMs } = saved.timeouts as Record<string, unknown>
+    if (isDuration(perRunMs)) config.timeouts.perRunMs = perRunMs
+    else if (perRunMs !== undefined) isRepaired = true
+    if (isDuration(chainMs)) config.timeouts.chainMs = chainMs
+    else if (chainMs !== undefined) isRepaired = true
+  } else if (saved.timeouts !== undefined) {
     isRepaired = true
   }
 
@@ -190,7 +309,10 @@ export function tierFromChoice(
   if (model === undefined || model.trim() === '') return e === 'max' || e === 'xhigh' ? 'maximo' : null
   const m = normalize(model).trim()
 
-  const exact = HIGHEST_FIRST.find(tier => config.tiers[tier].model === m && config.tiers[tier].effort === e)
+  const exact = HIGHEST_FIRST.find(tier => {
+    const target = config.tiers[tier]
+    return !isGeminiTarget(target) && target.model === m && target.effort === e
+  })
   if (exact !== undefined) return exact
   if (m.includes('haiku')) return 'leve'
   if (m.includes('sonnet')) return 'medio'

@@ -1,6 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
+import type { ClaudeTarget } from '../types'
+
 import { CLASSIFIER_SYSTEM, buildClassifierPrompt, parseClassification, type TaskText } from './classify'
 import { runRouteCommand } from './command'
 import { POLICY_SECTION_ID, policyText } from './policy'
@@ -8,6 +10,7 @@ import { addToStats, coerceStats, emptyStats, lastRouteOf, statusText, toastText
 import { extractTag } from './tags'
 import {
   decide,
+  isGeminiTarget,
   mergeConfig,
   needsClassifier,
   type ClassTier,
@@ -55,6 +58,18 @@ async function classify($: EngineInterface, input: TaskText, config: RouteConfig
   }
 }
 
+/**
+ * Provisório até o motor Gemini ser ligado aqui: alvo Gemini cai no Claude do mesmo nível
+ * (`claudeFallback`), para a decisão e o aviso continuarem coerentes com o que é executado.
+ */
+function claudeOnly(decision: RouteDecision, config: RouteConfig): { decision: RouteDecision; target: ClaudeTarget | null } {
+  if (decision.kind !== 'route') return { decision, target: null }
+  const { target } = decision
+  if (!isGeminiTarget(target)) return { decision, target }
+  const claude: ClaudeTarget = decision.tier === 'maximo' ? { model: 'opus', effort: 'max' } : config.claudeFallback[decision.tier]
+  return { decision: { ...decision, target: claude }, target: claude }
+}
+
 /** Delegações em paralelo: serializa o read-modify-write das estatísticas acumuladas. */
 function bumpTotal($: EngineInterface, decision: RouteDecision): Promise<void> {
   totalQueue = totalQueue
@@ -81,7 +96,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'route',
       description: 'Roteamento de subagentes: níveis, modos e estatísticas',
-      argumentHint: '[show|set|keywords|verbs|generic|readonly|classifier|force|eco|boost|reset|stats|defaults]',
+      argumentHint: '[show|set|keywords|verbs|generic|readonly|gemini|escalar|classifier|force|eco|boost|reset|stats|defaults]',
       immediate: true,
     })
     return next(e)
@@ -125,15 +140,13 @@ export const register: Register = on => {
       mode: await read($, modeAtom),
     }
     const classified = needsClassifier(input, config) ? await classify($, input, config) : null
-    const decision = decide(input, classified, config)
+    const { decision, target } = claudeOnly(decide(input, classified, config), config)
     try {
       await report($, decision, e.description, e.effort)
     } catch {
       // o aviso e as estatísticas são cortesia; a rota decidida vale de qualquer jeito
     }
-    return next(
-      decision.kind === 'route' ? { ...e, model: decision.target.model, effort: decision.target.effort } : e,
-    )
+    return next(target === null ? e : { ...e, model: target.model, effort: target.effort })
   }).catch(($, e, next) => {
     if (!next.called) {
       try {

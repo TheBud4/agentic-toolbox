@@ -23,9 +23,30 @@ describe('policyText', () => {
     const text = policyText(DEFAULT_CONFIG)
     expect(POLICY_SECTION_ID).toBe('subagent-routing:policy')
     expect(text).toContain('- leve (')
+    expect(text).toContain('gemini-4-hydrogen-medium')
     expect(text).toContain('model: "haiku", effort: "high"')
     expect(text).toContain('model: "opus", effort: "max"')
     expect(text).toContain('fork')
+  })
+
+  test('política cita verificar e #claude', () => {
+    const text = policyText(DEFAULT_CONFIG)
+    expect(text).toContain('verificar: `')
+    expect(text).toContain('#claude')
+    expect(text).toContain('escalar: true')
+    expect(text).toContain('#revisao')
+    expect(text).toContain('worktree')
+    expect(text).toContain('JSON')
+  })
+
+  test('sem nível Gemini a política não fala de worktree', () => {
+    const config = cloneConfig(DEFAULT_CONFIG)
+    config.tiers.leve = { model: 'haiku', effort: 'high' }
+    config.tiers.medio = { model: 'sonnet', effort: 'high' }
+    config.tiers.pesado = { model: 'opus', effort: 'high' }
+    const text = policyText(config)
+    expect(text).not.toContain('worktree')
+    expect(text).not.toContain('#claude')
   })
 
   test('reflete a config alterada', () => {
@@ -78,6 +99,18 @@ describe('textos', () => {
     expect(toastText(ROUTED, 'corrigir deadlock')).toBe('→ opus/high · "corrigir deadlock" · principal, limite: "deadlock"')
     expect(toastText({ kind: 'fork' }, 'x')).toBe('fork · sem roteamento · "x"')
     expect(toastText({ kind: 'fora', model: 'fable' }, 'x')).toBe('fable · fora da tabela · "x"')
+  })
+
+  test('toast de alvo Gemini e de #claude', () => {
+    const gemini: RouteDecision = {
+      kind: 'route', tier: 'medio', target: { provider: 'gemini', model: 'gemini-4-hydrogen-high' },
+      source: 'principal', reasons: ['principal'], isLimited: false,
+    }
+    expect(toastText(gemini, 'tarefa')).toBe('→ gemini-4-hydrogen-high · "tarefa" · principal')
+    expect(toastText(ROUTED, 'tarefa', true)).toBe('→ opus/high · "tarefa" · principal, limite: "deadlock" · #claude')
+    expect(lastRouteOf(gemini, 'tarefa', 'high')).toEqual({
+      model: 'gemini-4-hydrogen-high', effort: '-', tier: 'medio', reason: 'principal', description: 'tarefa',
+    })
   })
 
   test('descrição longa é cortada', () => {

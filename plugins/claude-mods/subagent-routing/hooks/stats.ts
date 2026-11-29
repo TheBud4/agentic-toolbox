@@ -1,5 +1,5 @@
 import type { LastRoute, RouteMode, RouteSource, RouteStats } from '../types'
-import { TIERS, isForced, type RouteDecision } from './tiers'
+import { TIERS, isForced, isGeminiTarget, targetLabel, type RouteDecision } from './tiers'
 
 export const SOURCES: readonly (RouteSource | 'limite')[] = [
   'tag', 'force', 'principal', 'classificador', 'reserva', 'limite',
@@ -55,11 +55,11 @@ function clip(text: string, max = 40): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text
 }
 
-export function toastText(decision: RouteDecision, description: string): string {
+export function toastText(decision: RouteDecision, description: string, isClaudeForced = false): string {
   const desc = `"${clip(description)}"`
   if (decision.kind === 'fork') return `fork · sem roteamento · ${desc}`
   if (decision.kind === 'fora') return `${decision.model} · fora da tabela · ${desc}`
-  return `→ ${decision.target.model}/${decision.target.effort} · ${desc} · ${decision.reasons.join(', ')}`
+  return `→ ${targetLabel(decision.target)} · ${desc} · ${decision.reasons.join(', ')}${isClaudeForced ? ' · #claude' : ''}`
 }
 
 export function lastRouteOf(decision: RouteDecision, description: string, askedEffort: string | undefined): LastRoute {
@@ -69,7 +69,7 @@ export function lastRouteOf(decision: RouteDecision, description: string, askedE
   }
   return {
     model: decision.target.model,
-    effort: decision.target.effort,
+    effort: isGeminiTarget(decision.target) ? '-' : decision.target.effort,
     tier: decision.tier,
     reason: decision.reasons.join(', '),
     description,

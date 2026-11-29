@@ -12,7 +12,11 @@ describe('mostrar', () => {
   test('sem argumentos e show mostram a config', () => {
     for (const args of ['', '  ', 'show']) {
       const out = runRouteCommand(args, ctx())
-      expect(out.text).toContain('leve    → haiku/high')
+      expect(out.text).toContain('leve    → gemini gemini-4-hydrogen-medium')
+      expect(out.text).toContain('maximo  → claude opus/max')
+      expect(out.text).toContain('Agentes no Gemini: general-purpose, Explore, Plan')
+      expect(out.text).toContain('Escalonamento: gemini-4-neon-high')
+      expect(out.text).toContain('Revisão (#revisao): gemini-4-neon-xhigh')
       expect(out.text).toContain('Modo: normal')
       expect(out.config).toBe(undefined)
       expect('mode' in out).toBe(false)
@@ -29,7 +33,22 @@ describe('set', () => {
     const c = ctx()
     const out = runRouteCommand('set Leve Haiku/Low', c)
     expect(out.config?.tiers.leve).toEqual({ model: 'haiku', effort: 'low' })
-    expect(c.config.tiers.leve).toEqual({ model: 'haiku', effort: 'high' })
+    expect(c.config.tiers.leve).toEqual({ provider: 'gemini', model: 'gemini-4-hydrogen-medium' })
+  })
+
+  test('aceita alvo Gemini', () => {
+    const out = runRouteCommand('set pesado gemini-4-carbon-high', ctx())
+    expect(out.config?.tiers.pesado).toEqual({ provider: 'gemini', model: 'gemini-4-carbon-high' })
+    expect(out.text).toContain('gemini-4-carbon-high')
+  })
+
+  test('/route set recusa excluídos', () => {
+    const flash = runRouteCommand('set medio gemini-3.8-flash-high', ctx())
+    expect(flash.text).toContain('descontinuação')
+    expect(flash.config).toBe(undefined)
+    const argon = runRouteCommand('set leve gemini-4-argon-low', ctx())
+    expect(argon.text).toContain('30/11')
+    expect(argon.config).toBe(undefined)
   })
 
   test('valores inválidos recusam com a lista aceita', () => {
@@ -63,6 +82,35 @@ describe('listas', () => {
   test('uso errado das listas', () => {
     expect(runRouteCommand('keywords drop x', ctx()).text).toContain('Uso: /route keywords add|rm')
     expect(runRouteCommand('verbs add', ctx()).config).toBe(undefined)
+  })
+})
+
+describe('gemini e escalar', () => {
+  test('gemini add/rm edita geminiAgents', () => {
+    expect(runRouteCommand('gemini add auditor', ctx()).config?.geminiAgents).toContain('auditor')
+    expect(runRouteCommand('gemini rm explore', ctx()).config?.geminiAgents).not.toContain('Explore')
+    expect(runRouteCommand('gemini add Plan', ctx()).text).toContain('já está')
+    expect(runRouteCommand('gemini', ctx()).text).toContain('Uso: /route gemini add|rm')
+  })
+
+  test('escalar define a cadeia', () => {
+    const out = runRouteCommand('escalar gemini-4-neon-medium,gemini-4-neon-high', ctx())
+    expect(out.config?.escalation).toEqual(['gemini-4-neon-medium', 'gemini-4-neon-high'])
+    expect(runRouteCommand('escalar gemini-4-neon-medium gemini-4-neon-high', ctx()).config?.escalation).toEqual([
+      'gemini-4-neon-medium', 'gemini-4-neon-high',
+    ])
+    expect(runRouteCommand('escalar nenhum', ctx()).config?.escalation).toEqual([])
+  })
+
+  test('escalar recusa excluídos e desconhecidos', () => {
+    const flash = runRouteCommand('escalar gemini-3.8-flash-high', ctx())
+    expect(flash.config).toBe(undefined)
+    expect(flash.text).toContain('descontinuação')
+    expect(runRouteCommand('escalar gemini-4-neon-high,gemini-4-argon-low', ctx()).text).toContain('30/11')
+    const unknown = runRouteCommand('escalar haiku', ctx())
+    expect(unknown.config).toBe(undefined)
+    expect(unknown.text).toContain('Uso: /route escalar')
+    expect(runRouteCommand('escalar', ctx()).text).toContain('Uso: /route escalar')
   })
 })
 
@@ -100,6 +148,7 @@ describe('stats e defaults', () => {
   test('defaults restaura a config padrão', () => {
     const c = ctx()
     c.config.tiers.leve = { model: 'sonnet', effort: 'low' }
+    c.config.escalation = []
     expect(runRouteCommand('defaults', c).config).toEqual(DEFAULT_CONFIG)
   })
 })

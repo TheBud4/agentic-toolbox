@@ -26,6 +26,12 @@ function route(over: Partial<DecideInput>, classified: ClassTier | null = null) 
 }
 
 describe('tierFromChoice', () => {
+  test('alvo Gemini no nível não atrapalha a família Claude escolhida pelo principal', () => {
+    expect(DEFAULT_CONFIG.tiers.pesado).toEqual({ provider: 'gemini', model: 'gemini-4-neon-high' })
+    expect(tierFromChoice('opus', 'high', DEFAULT_CONFIG)).toBe('pesado')
+    expect(tierFromChoice('haiku', 'high', DEFAULT_CONFIG)).toBe('leve')
+  })
+
   test('aliases do Agent', () => {
     expect(tierFromChoice('haiku', 'high', DEFAULT_CONFIG)).toBe('leve')
     expect(tierFromChoice('sonnet', undefined, DEFAULT_CONFIG)).toBe('medio')
@@ -82,7 +88,7 @@ describe('decide: fontes', () => {
 
   test('tag vence force e escolha do modelo principal', () => {
     expect(route({ turnTag: 'leve', mode: { force: 'pesado' }, model: 'opus' })).toEqual({
-      kind: 'route', tier: 'leve', target: { model: 'haiku', effort: 'high' },
+      kind: 'route', tier: 'leve', target: { provider: 'gemini', model: 'gemini-4-hydrogen-medium' },
       source: 'tag', reasons: ['tag #leve'], isLimited: false,
     })
   })
@@ -90,14 +96,14 @@ describe('decide: fontes', () => {
   test('force vence a escolha do modelo principal', () => {
     const d = route({ mode: { force: 'pesado' }, model: 'haiku' })
     expect(d).toEqual({
-      kind: 'route', tier: 'pesado', target: { model: 'opus', effort: 'high' },
+      kind: 'route', tier: 'pesado', target: { provider: 'gemini', model: 'gemini-4-neon-high' },
       source: 'force', reasons: ['force pesado'], isLimited: false,
     })
   })
 
   test('escolha do modelo principal', () => {
     expect(route({ subagentType: 'Explore', model: 'haiku' })).toEqual({
-      kind: 'route', tier: 'leve', target: { model: 'haiku', effort: 'high' },
+      kind: 'route', tier: 'leve', target: { provider: 'gemini', model: 'gemini-4-hydrogen-medium' },
       source: 'principal', reasons: ['principal'], isLimited: false,
     })
   })
@@ -105,14 +111,14 @@ describe('decide: fontes', () => {
   test('sem model: classificador', () => {
     const d = route({}, 'pesado')
     expect(d).toEqual({
-      kind: 'route', tier: 'pesado', target: { model: 'opus', effort: 'high' },
+      kind: 'route', tier: 'pesado', target: { provider: 'gemini', model: 'gemini-4-neon-high' },
       source: 'classificador', reasons: ['classificador'], isLimited: false,
     })
   })
 
   test('sem model e classificador falhou: reserva medio', () => {
     expect(route({}, null)).toEqual({
-      kind: 'route', tier: 'medio', target: { model: 'sonnet', effort: 'high' },
+      kind: 'route', tier: 'medio', target: { provider: 'gemini', model: 'gemini-4-hydrogen-high' },
       source: 'reserva', reasons: ['classificador falhou'], isLimited: false,
     })
   })
@@ -135,7 +141,7 @@ describe('decide: eco, boost e limites', () => {
 
   test('limite de edição vem depois do eco', () => {
     expect(route({ mode: 'eco', model: 'sonnet', prompt: 'corrigir o bug no parser' })).toEqual({
-      kind: 'route', tier: 'medio', target: { model: 'sonnet', effort: 'high' },
+      kind: 'route', tier: 'medio', target: { provider: 'gemini', model: 'gemini-4-hydrogen-high' },
       source: 'principal', reasons: ['principal', 'eco', 'limite: edita arquivos'], isLimited: true,
     })
   })
@@ -148,7 +154,7 @@ describe('decide: eco, boost e limites', () => {
 
   test('palavra pesada eleva a pesado', () => {
     expect(route({ model: 'sonnet', prompt: 'corrigir o deadlock no worker' })).toEqual({
-      kind: 'route', tier: 'pesado', target: { model: 'opus', effort: 'high' },
+      kind: 'route', tier: 'pesado', target: { provider: 'gemini', model: 'gemini-4-neon-high' },
       source: 'principal', reasons: ['principal', 'limite: "deadlock"'], isLimited: true,
     })
   })
@@ -167,7 +173,7 @@ describe('decide: eco, boost e limites', () => {
 
   test('palavra pesada em agente somente leitura sobe no máximo a medio', () => {
     expect(route({ subagentType: 'Explore', model: 'haiku', prompt: 'Find where the migration files live' })).toEqual({
-      kind: 'route', tier: 'medio', target: { model: 'sonnet', effort: 'high' },
+      kind: 'route', tier: 'medio', target: { provider: 'gemini', model: 'gemini-4-hydrogen-high' },
       source: 'principal', reasons: ['principal', 'limite: "migration"'], isLimited: true,
     })
     expect(route({ subagentType: 'Explore', model: 'opus', prompt: 'explain the architecture' })).toMatchObject({ tier: 'pesado', isLimited: false })
