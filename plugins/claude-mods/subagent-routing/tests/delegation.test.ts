@@ -43,6 +43,19 @@ describe('parseDelegation', () => {
     expect(parsed.prompt).toBe('A\nB')
   })
 
+  test('# dentro do comando de verificação não vira tag', () => {
+    const parsed = parseDelegation('Corrija o login. #revisao\nverificar: `grep -c #revisao docs/x.md && grep #claude y`')
+    expect(parsed.verify).toBe('grep -c #revisao docs/x.md && grep #claude y')
+    expect(parsed.prompt).toBe('Corrija o login.')
+    expect(parsed.review).toBe(true)
+    expect(parsed.forceClaude).toBe(false)
+    const only = parseDelegation('Corrija o login.\nverificar: `grep -c #revisao docs/x.md; echo #claude ok`')
+    expect(only.verify).toBe('grep -c #revisao docs/x.md; echo #claude ok')
+    expect(only.review).toBe(false)
+    expect(only.forceClaude).toBe(false)
+    expect(only.prompt).toBe('Corrija o login.')
+  })
+
   test('#claude e #revisao saem do prompt', () => {
     expect(parseDelegation('#claude implemente X')).toEqual({
       prompt: 'implemente X', forceClaude: true, review: false, verify: null,

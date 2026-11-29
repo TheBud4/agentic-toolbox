@@ -20,24 +20,26 @@ const VERIFY = /^[ \t]*verificar:[ \t]*`([^`\n]+)`[ \t]*$/i
 
 /** Lê e remove do prompt de uma delegação `#claude`, `#revisao` e a linha de verificação. */
 export function parseDelegation(prompt: string): Delegation {
-  let forceClaude = false
-  let review = false
-  const untagged = prompt.replace(TAG, (_match: string, beforePunct: string | undefined, word: string | undefined) => {
-    if (normalize(beforePunct ?? word ?? '') === 'claude') forceClaude = true
-    else review = true
-    return ''
-  })
-
+  // A linha de verificação sai primeiro: um `#revisao` dentro do comando não pode virar tag.
   let verify: string | null = null
-  const lines = untagged.split('\n')
+  const lines = prompt.split('\n')
   const index = lines.findIndex(line => VERIFY.test(line))
   if (index !== -1) {
     verify = (VERIFY.exec(lines[index] ?? '')?.[1] ?? '').trim() || null
     if (verify !== null) lines.splice(index, 1)
   }
+  const rest = verify === null ? prompt : lines.join('\n')
+
+  let forceClaude = false
+  let review = false
+  const untagged = rest.replace(TAG, (_match: string, beforePunct: string | undefined, word: string | undefined) => {
+    if (normalize(beforePunct ?? word ?? '') === 'claude') forceClaude = true
+    else review = true
+    return ''
+  })
 
   const found = forceClaude || review || verify !== null
-  const cleaned = found ? lines.join('\n').trimEnd() : prompt
+  const cleaned = found ? untagged.trimEnd() : prompt
   // Prompt que ficaria vazio é mantido, como nas tags de nível.
   return { prompt: cleaned === '' ? prompt : cleaned, forceClaude, review, verify }
 }
