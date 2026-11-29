@@ -172,6 +172,19 @@ que travavam a sessão.
    Tags na delegação são um mecanismo novo: o hook do `tool.call` lê e remove `#claude` e `#revisao` do
    prompt do `Agent`. As tags de nível (`#leve`…`#max`) continuam só do usuário.
 
+### Ligação no mod (Task 6)
+
+- O hook do `Agent` passa intactas as chamadas com `subagent_type` começando por `subagent-routing:`; nas demais,
+  `parseDelegation` limpa o prompt **antes** do `decide()` (palavra pesada dentro de `verificar:` não eleva o nível).
+- Alvo Gemini e tipo em `geminiAgents` → ponte (`subagent-routing:gemini`, `haiku`/`low`, prompt = `<gemini-run>` + tarefa).
+  Alvo Claude, `#claude` ou tipo fora de `geminiAgents` → Claude do nível (`claudeFallback`); com `#claude` ou sem
+  Gemini, a linha `verificar:` volta ao fim do prompt para o subagente Claude ainda a ver.
+- `#revisao` do usuário liga `turnReview` até o `turn.complete` do loop principal; o toast da revisão mostra o modelo
+  de revisão e o motivo `revisão`.
+- A ferramenta `gemini_run` é servida no `tool.call` com `$.process.spawn` (argv sem shell, tarefa no stdin). Falha de
+  entrada, de spawn, código de saída diferente de 0 ou saída que não é um objeto JSON viram
+  `{"status":"falhou","motivo":…,"escalar":true}`.
+
 ### Decisão do portão (usuário, 2026-11-26, depois do spike)
 
 O spike (`2026-11-26-agy-spike.md`) mostrou que o `agy` não confina a escrita sozinho. Escolhida a saída

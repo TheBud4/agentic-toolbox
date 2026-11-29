@@ -1,6 +1,18 @@
 import type { On } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 
+/** Níveis todos no Claude: os testes de roteamento por modelo/effort não dependem do Gemini. */
+const CLAUDE_STORE = {
+  config: {
+    tiers: {
+      leve: { model: 'haiku', effort: 'high' },
+      medio: { model: 'sonnet', effort: 'high' },
+      pesado: { model: 'opus', effort: 'high' },
+      maximo: { model: 'opus', effort: 'max' },
+    },
+  },
+}
+
 const USAGE = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
 
 type Seen = Record<string, unknown>
@@ -42,7 +54,7 @@ function routeCommand(args: string) {
 
 describe('tool.call de Agent', () => {
   test('principal escolhe haiku para Explore: haiku/high e toast', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     const seen = captureAgent(on)
     const toasts = captureToasts(on)
     await $.tool.call(agent({ subagent_type: 'Explore', description: 'achar token', model: 'haiku' }))
@@ -51,14 +63,14 @@ describe('tool.call de Agent', () => {
   })
 
   test('palavra pesada eleva a opus/high', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     const seen = captureAgent(on)
     await $.tool.call(agent({ prompt: 'corrigir o deadlock no worker', model: 'sonnet' }))
     expect(seen[0]).toMatchObject({ model: 'opus', effort: 'high' })
   })
 
   test('sem model: o classificador decide', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     classifierSays(on, 'pesado')
     const seen = captureAgent(on)
     await $.tool.call(agent({}))
@@ -66,7 +78,7 @@ describe('tool.call de Agent', () => {
   })
 
   test('classificador com resposta inválida: reserva medio', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     classifierSays(on, 'não sei')
     const seen = captureAgent(on)
     await $.tool.call(agent({}))
@@ -74,7 +86,7 @@ describe('tool.call de Agent', () => {
   })
 
   test('fork passa intacto', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     const seen = captureAgent(on)
     await $.tool.call(agent({ subagent_type: 'fork' }))
     expect(seen[0]?.model).toBe(undefined)
@@ -82,7 +94,7 @@ describe('tool.call de Agent', () => {
   })
 
   test('erro interno: a chamada segue intacta', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     const seen = captureAgent(on)
     const toasts = captureToasts(on)
     await $.tool.call(agent({ subagent_type: 42, model: 'opus' }))
@@ -92,7 +104,7 @@ describe('tool.call de Agent', () => {
   })
 
   test('falha ao montar o aviso não desfaz o roteamento nem conta estatística', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     const seen = captureAgent(on)
     await $.tool.call(agent({ subagent_type: 'Explore', model: 'opus', description: undefined }))
     expect(seen[0]).toMatchObject({ model: 'opus', effort: 'high' })
@@ -101,7 +113,7 @@ describe('tool.call de Agent', () => {
   })
 
   test('classificador pede resposta curta', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     let asked: Record<string, unknown> = {}
     on('model.complete', ($, e) => {
       asked = e as unknown as Record<string, unknown>
@@ -113,7 +125,7 @@ describe('tool.call de Agent', () => {
   })
 
   test('delegações em paralelo: cada uma roteada e todas contadas', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     const seen = captureAgent(on)
     await Promise.all([
       $.tool.call(agent({ tool_use_id: 'p1', subagent_type: 'Explore', model: 'haiku' })),
@@ -128,7 +140,7 @@ describe('tool.call de Agent', () => {
   })
 
   test('estatísticas acumuladas vão para o store', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     captureAgent(on)
     await $.tool.call(agent({ subagent_type: 'Explore', model: 'haiku' }))
     const out = await $.command.run(routeCommand('stats'))
@@ -139,7 +151,7 @@ describe('tool.call de Agent', () => {
 
 describe('prompt.submit', () => {
   test('tag força o nível do turno e some do texto', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     let submitted = ''
     on('prompt.submit', ($, e) => {
       submitted = e.text
@@ -153,7 +165,7 @@ describe('prompt.submit', () => {
   })
 
   test('o fim do turno principal limpa a tag', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     on('prompt.submit', ($, e) => ({ text: e.text }))
     on('turn.complete', () => ({ text: '' }))
     const seen = captureAgent(on)
@@ -165,7 +177,7 @@ describe('prompt.submit', () => {
   })
 
   test('tag não vaza para um turno seguinte que a pessoa não digitou', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     on('prompt.submit', ($, e) => ({ text: e.text }))
     on('turn.complete', () => ({ text: '' }))
     const seen = captureAgent(on)
@@ -177,7 +189,7 @@ describe('prompt.submit', () => {
   })
 
   test('o fim do turno de um subagente não limpa a tag', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     on('prompt.submit', ($, e) => ({ text: e.text }))
     on('turn.complete', () => ({ text: '' }))
     const seen = captureAgent(on)
@@ -188,7 +200,7 @@ describe('prompt.submit', () => {
   })
 
   test('prompt sem tag digitado no meio do turno não limpa a tag', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     on('prompt.submit', ($, e) => ({ text: e.text }))
     const seen = captureAgent(on)
     await $.prompt.submit({ text: 'a #pesado', origin: { kind: 'composer' }, wait: false } as never)
@@ -198,7 +210,7 @@ describe('prompt.submit', () => {
   })
 
   test('origem que não é a pessoa não define nem remove tag', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     let submitted = ''
     on('prompt.submit', ($, e) => {
       submitted = e.text
@@ -219,14 +231,14 @@ describe('prompt.compose', () => {
   }
 
   test('injeta a política quando a requisição oferece Agent', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     on('prompt.compose', () => ({ sections: [{ id: 'base', text: 'base', scope: 'shared' as const }] }))
     const result = await $.prompt.compose({ ...COMPOSE, tools: ['Agent', 'Read'] } as never)
     expect(result.sections.map(s => s.id)).toEqual(['base', 'subagent-routing:policy'])
   })
 
   test('não injeta sem a ferramenta Agent', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     on('prompt.compose', () => ({ sections: [{ id: 'base', text: 'base', scope: 'shared' as const }] }))
     const result = await $.prompt.compose({ ...COMPOSE, tools: ['Read'] } as never)
     expect(result.sections.map(s => s.id)).toEqual(['base'])
@@ -235,7 +247,7 @@ describe('prompt.compose', () => {
 
 describe('/route', () => {
   test('eco rebaixa a escolha do modelo principal', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     const seen = captureAgent(on)
     const out = await $.command.run(routeCommand('eco'))
     expect(out.text).toContain('Modo eco')
@@ -244,7 +256,7 @@ describe('/route', () => {
   })
 
   test('set grava a config e vale na próxima delegação', async ($, on) => {
-    mock.store(on)
+    mock.store(on, CLAUDE_STORE)
     const seen = captureAgent(on)
     await $.command.run(routeCommand('set leve haiku/low'))
     await $.tool.call(agent({ subagent_type: 'Explore', model: 'haiku' }))
@@ -256,7 +268,228 @@ describe('/route', () => {
     const toasts = captureToasts(on)
     const seen = captureAgent(on)
     await $.tool.call(agent({ subagent_type: 'Explore', model: 'haiku' }))
-    expect(seen[0]).toMatchObject({ model: 'haiku', effort: 'high' })
+    // o nível inválido volta ao padrão (Gemini): a chamada vai à ponte
+    expect(String(seen[0]?.prompt)).toContain('modelo: gemini-4-hydrogen-medium')
     expect(toasts.filter(t => t.includes('configuração com campos inválidos'))).toHaveLength(1)
+  })
+})
+
+const GEMINI_TOOL = 'mcp__subagent-routing__gemini_run'
+const WRITE_PROMPT = 'Implementar o botão de sair na tela de perfil.\nverificar: `npm test -- --grep "a b" | tail -5`'
+
+function ranOf(e: Seen): string {
+  return String(e.prompt)
+}
+
+describe('tool.call de Agent com o Gemini', () => {
+  test('nível Gemini reescreve para a ponte', async ($, on) => {
+    mock.store(on)
+    const seen = captureAgent(on)
+    const toasts = captureToasts(on)
+    await $.tool.call(agent({ prompt: WRITE_PROMPT, model: 'sonnet', description: 'sair do perfil' }))
+    expect(seen[0]).toMatchObject({ subagent_type: 'subagent-routing:gemini', model: 'haiku', effort: 'low' })
+    expect(ranOf(seen[0] ?? {}).startsWith('<gemini-run>')).toBe(true)
+    expect(ranOf(seen[0] ?? {})).toContain('modelo: gemini-4-hydrogen-high')
+    expect(ranOf(seen[0] ?? {})).toContain('modo: escrita')
+    expect(ranOf(seen[0] ?? {})).toContain('verificar: npm test -- --grep "a b" | tail -5')
+    expect(ranOf(seen[0] ?? {})).toContain('escalar: gemini-4-neon-high')
+    expect(ranOf(seen[0] ?? {}).endsWith('Implementar o botão de sair na tela de perfil.')).toBe(true)
+    expect(toasts).toContain('→ gemini-4-hydrogen-high · "sair do perfil" · principal')
+  })
+
+  test('#claude vai ao Claude do nível', async ($, on) => {
+    mock.store(on)
+    const seen = captureAgent(on)
+    const toasts = captureToasts(on)
+    await $.tool.call(agent({ prompt: '#claude Implementar o botão de sair', model: 'sonnet', description: 'sair' }))
+    expect(seen[0]).toMatchObject({ model: 'sonnet', effort: 'high', prompt: 'Implementar o botão de sair' })
+    expect(seen[0]?.subagent_type).toBe(undefined)
+    expect(toasts.some(t => t.includes('#claude'))).toBe(true)
+  })
+
+  test('#claude mantém a linha verificar para o subagente Claude', async ($, on) => {
+    mock.store(on)
+    const seen = captureAgent(on)
+    await $.tool.call(agent({ prompt: `#claude ${WRITE_PROMPT}`, model: 'sonnet' }))
+    expect(ranOf(seen[0] ?? {})).toBe('Implementar o botão de sair na tela de perfil.\nverificar: `npm test -- --grep "a b" | tail -5`')
+  })
+
+  test('maximo segue no Claude', async ($, on) => {
+    mock.store(on)
+    const seen = captureAgent(on)
+    await $.tool.call(agent({ prompt: 'Implementar o botão', model: 'opus', effort: 'max' }))
+    expect(seen[0]).toMatchObject({ model: 'opus', effort: 'max' })
+    expect(seen[0]?.subagent_type).toBe(undefined)
+    expect(ranOf(seen[0] ?? {})).toBe('Implementar o botão')
+  })
+
+  test('agente especializado fica no Claude', async ($, on) => {
+    mock.store(on)
+    const seen = captureAgent(on)
+    await $.tool.call(agent({ subagent_type: 'web-fetch', model: 'sonnet', prompt: 'ler a página' }))
+    expect(seen[0]).toMatchObject({ subagent_type: 'web-fetch', model: 'sonnet', effort: 'high', prompt: 'ler a página' })
+  })
+
+  test('chamada da ponte não é re-roteada', async ($, on) => {
+    mock.store(on)
+    const seen = captureAgent(on)
+    const toasts = captureToasts(on)
+    const call = agent({ subagent_type: 'subagent-routing:gemini', model: 'haiku', effort: 'low', prompt: '<gemini-run>\n</gemini-run>' })
+    await $.tool.call(call)
+    expect(seen[0]).toMatchObject({ subagent_type: 'subagent-routing:gemini', model: 'haiku', effort: 'low', prompt: '<gemini-run>\n</gemini-run>' })
+    expect(toasts).toEqual([])
+  })
+
+  test('a decisão enxerga o prompt sem a linha verificar (palavra pesada do comando não eleva)', async ($, on) => {
+    mock.store(on)
+    const seen = captureAgent(on)
+    await $.tool.call(agent({ model: 'haiku', prompt: 'Resumir o README.\nverificar: `grep deadlock docs/x.md`' }))
+    expect(ranOf(seen[0] ?? {})).toContain('modelo: gemini-4-hydrogen-medium')
+    expect(ranOf(seen[0] ?? {})).toContain('modo: leitura')
+  })
+
+  test('#revisao do usuário vale no turno e some do texto', async ($, on) => {
+    mock.store(on)
+    let submitted = ''
+    on('prompt.submit', ($, e) => {
+      submitted = e.text
+      return { text: e.text }
+    })
+    on('turn.complete', () => ({ text: '' }))
+    const seen = captureAgent(on)
+    await $.prompt.submit({ text: 'revise o plano #revisao', origin: { kind: 'composer' }, wait: false } as never)
+    expect(submitted).toBe('revise o plano')
+    await $.tool.call(agent({ model: 'haiku', prompt: 'Revisar o plano.' }))
+    expect(ranOf(seen[0] ?? {})).toContain('modelo: gemini-4-neon-xhigh')
+    expect(ranOf(seen[0] ?? {})).toContain('revisao: sim')
+    await $.turn.complete(turnEnd({}))
+    await $.tool.call(agent({ model: 'haiku', prompt: 'Revisar o plano.' }))
+    expect(ranOf(seen[1] ?? {})).toContain('modelo: gemini-4-hydrogen-medium')
+  })
+
+  test('#revisao e nível juntos: as duas tags valem e saem do texto', async ($, on) => {
+    mock.store(on)
+    let submitted = ''
+    on('prompt.submit', ($, e) => {
+      submitted = e.text
+      return { text: e.text }
+    })
+    const seen = captureAgent(on)
+    await $.prompt.submit({ text: 'olhe #pesado isso #revisao', origin: { kind: 'composer' }, wait: false } as never)
+    expect(submitted).toBe('olhe isso')
+    await $.tool.call(agent({ model: 'haiku', prompt: 'Revisar o plano.' }))
+    expect(ranOf(seen[0] ?? {})).toContain('modelo: gemini-4-neon-xhigh')
+  })
+})
+
+const ENGINE_JSON = '{"modelo":"gemini-4-hydrogen-high","modo":"escrita","status":"concluido","escalar":false}'
+
+type Spawned = { argv: readonly string[]; input: string | undefined }
+
+function engineSays(on: On, stdout: string, code: number | null = 0): Spawned[] {
+  const spawned: Spawned[] = []
+  on('process.spawn', async function* (_$, e) {
+    spawned.push({ argv: e.argv, input: e.input })
+    for (const text of [stdout.slice(0, 10), stdout.slice(10)]) {
+      if (text !== '') yield { stream: 'stdout' as const, text }
+    }
+    return { value: { code, signal: null } }
+  })
+  return spawned
+}
+
+function geminiRun(fields: Record<string, unknown>) {
+  return { tool: GEMINI_TOOL, tool_use_id: 'g1', modelo: 'gemini-4-hydrogen-high', modo: 'escrita', tarefa: 'fazer X', ...fields } as never
+}
+
+describe('ferramenta gemini_run', () => {
+  test('chama o motor com o verificar intacto e responde o JSON dele', async ($, on) => {
+    mock.store(on)
+    const spawned = engineSays(on, ENGINE_JSON)
+    const verify = 'npm test -- --grep "a b" | tail -5'
+    const out = await $.tool.call(geminiRun({ verificar: verify, escalar: ['gemini-4-neon-high'] }))
+    expect(out).toMatchObject({ result: ENGINE_JSON })
+    const { argv, input } = spawned[0] ?? { argv: [], input: undefined }
+    expect(argv[0]?.endsWith('/bin/gemini-run')).toBe(true)
+    expect(argv.slice(1)).toEqual([
+      '--modelo', 'gemini-4-hydrogen-high',
+      '--modo', 'escrita',
+      '--verificar', verify,
+      '--escalar', 'gemini-4-neon-high',
+      '--timeout-execucao', '1200',
+      '--timeout-total', '3600',
+    ])
+    expect(input).toBe('fazer X')
+  })
+
+  test('revisão liga --revisao e os timeouts vêm da config', async ($, on) => {
+    mock.store(on)
+    const spawned = engineSays(on, ENGINE_JSON)
+    await $.command.run(routeCommand('defaults'))
+    await $.tool.call(geminiRun({ modelo: 'gemini-4-neon-xhigh', modo: 'leitura', revisao: true }))
+    expect(spawned[0]?.argv.slice(1)).toEqual([
+      '--modelo', 'gemini-4-neon-xhigh', '--modo', 'leitura', '--revisao',
+      '--timeout-execucao', '1200', '--timeout-total', '3600',
+    ])
+  })
+
+  test('motor ausente vira JSON de escalonamento', async ($, on) => {
+    mock.store(on)
+    on('process.spawn', async function* () {
+      throw new Error('spawn gemini-run ENOENT')
+    })
+    const out = await $.tool.call(geminiRun({}))
+    const text = String((out as { result?: unknown }).result)
+    expect(text).toContain('"escalar":true')
+    expect(JSON.parse(text)).toMatchObject({ status: 'falhou', escalar: true })
+    expect(JSON.parse(text).motivo).toContain('gemini-run')
+  })
+
+  test('saída que não é JSON vira JSON de escalonamento', async ($, on) => {
+    mock.store(on)
+    engineSays(on, 'oops: não é json')
+    const parsed = JSON.parse(String(((await $.tool.call(geminiRun({}))) as { result?: unknown }).result))
+    expect(parsed).toMatchObject({ status: 'falhou', escalar: true })
+  })
+
+  test('motor com código de saída de uso errado vira JSON de escalonamento', async ($, on) => {
+    mock.store(on)
+    engineSays(on, '', 2)
+    const parsed = JSON.parse(String(((await $.tool.call(geminiRun({}))) as { result?: unknown }).result))
+    expect(parsed).toMatchObject({ status: 'falhou', escalar: true })
+    expect(parsed.motivo).toContain('2')
+  })
+
+  test('entrada inválida da ponte vira JSON de escalonamento sem rodar o motor', async ($, on) => {
+    mock.store(on)
+    const spawned = engineSays(on, ENGINE_JSON)
+    const parsed = JSON.parse(String(((await $.tool.call(geminiRun({ modo: 'voar' }))) as { result?: unknown }).result))
+    expect(parsed).toMatchObject({ status: 'falhou', escalar: true })
+    expect(spawned).toHaveLength(0)
+  })
+})
+
+describe('session.start', () => {
+  test('registra a ferramenta gemini_run e a ponte', async ($, on) => {
+    mock.store(on)
+    const tools: Record<string, unknown>[] = []
+    const agents: Record<string, unknown>[] = []
+    on('command.register', async (_$, e) => ({ value: { command: e.name } }))
+    on('tool.register', async (_$, e) => {
+      tools.push(e as unknown as Record<string, unknown>)
+      return { value: { tool: `mcp__subagent-routing__${e.name}` } }
+    })
+    on('agent.register', async (_$, e) => {
+      agents.push(e as unknown as Record<string, unknown>)
+      return { value: { type: `subagent-routing:${e.name}` } as never }
+    })
+    on('session.start', async (_$, e) => ({ cwd: e.cwd }))
+    await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+    expect(tools[0]).toMatchObject({ name: 'gemini_run', isDeferred: false })
+    expect(tools[0]?.inputSchema).toMatchObject({ required: ['modelo', 'modo', 'tarefa'] })
+    expect(agents[0]).toMatchObject({
+      name: 'gemini', model: 'haiku', effort: 'low', maxTurns: 3, tools: [GEMINI_TOOL],
+    })
+    expect(String(agents[0]?.prompt)).toContain('<gemini-run>')
   })
 })

@@ -27,6 +27,14 @@ leitura vem dos verbos de escrita, e a cadeia de escalonamento
 Flash (em descontinuação), `gemini-4-argon-*` e `gpt-oss-*` (saem do Antigravity em
 30/11/2026). Timeouts padrão: 20 min por execução, 60 min pela cadeia.
 
+Como roda no Gemini: o hook troca a chamada `Agent` pelo subagente ponte
+`subagent-routing:gemini` (Haiku, `low`), que chama a ferramenta
+`mcp__subagent-routing__gemini_run` uma vez; o mod roda `bin/gemini-run` (argv sem
+shell, o comando de verificação chega intacto) e devolve o JSON do motor. `agy`
+ausente, sem login, motor ausente ou saída inválida chegam ao Claude como JSON com
+`escalar: true` e o motivo. `#revisao` digitado pelo usuário vale para as delegações
+do turno, como as tags de nível.
+
 Ordem de decisão: tag no prompt (`#leve`, `#medio`, `#pesado`, `#max`), depois
 `/route force`, depois a escolha do modelo principal, depois o classificador Haiku.
 Fora a tag e o force, valem `/route eco|boost` e os limites fixos: tarefa que

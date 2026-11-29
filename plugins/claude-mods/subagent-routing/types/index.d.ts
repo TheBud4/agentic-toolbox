@@ -30,6 +30,7 @@ declare module 'claude-code' {
     'subagent-routing': {
       mode: RouteMode
       turnTag: RouteTier | null
+      turnReview: boolean
       lastRoute: LastRoute | null
       sessionStats: RouteStats
     }

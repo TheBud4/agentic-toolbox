@@ -23,3 +23,13 @@ export function extractTag(text: string): TagResult {
   const cleaned = stripped.trimEnd()
   return { text: cleaned === '' ? text : cleaned, tag, count }
 }
+
+const REVIEW_TAG = /[ \t]+#(?:revisao|revisão)(?=[.,;:!?])|(?<=^|\s)#(?:revisao|revisão)(?=[\s.,;:!?]|$)[ \t]*/gi
+
+/** Remove `#revisao` do texto do usuário (mesmo desenho de `extractTag`). */
+export function extractReview(text: string): { text: string; isReview: boolean } {
+  const stripped = text.replace(REVIEW_TAG, '')
+  if (stripped === text) return { text, isReview: false }
+  const cleaned = stripped.trimEnd()
+  return { text: cleaned === '' ? text : cleaned, isReview: true }
+}
