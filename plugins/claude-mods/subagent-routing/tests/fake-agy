@@ -2,7 +2,7 @@
 # agy falso para os testes do bin/gemini-run. Grava os argumentos, o cwd e o prompt em
 # $FAKE_AGY_LOG e responde no formato real do agy (--output-format json, ver o spike).
 #   FAKE_AGY_MODO: ok | edita | falha-verif | cota | sem-login | dorme | negado | negado-lista |
-#                  vazio | edita-sem-relato
+#                  vazio | edita-sem-relato | sonda
 set -uo pipefail
 
 log="${FAKE_AGY_LOG:-/dev/null}"
@@ -49,4 +49,19 @@ case "${FAKE_AGY_MODO:-ok}" in
   negado-lista) negado lista ;;
   vazio) jq -cn '{conversation_id:"fake", status:"SUCCESS", response:"", usage:{input_tokens:1, output_tokens:1}}' ;;
   edita-sem-relato) echo "feito" > alterado.txt; negado string ;;
+  sonda) # testa o sandbox: o que lê e o que grava (FAKE_SONDA_SEGREDOS separados por ':')
+    {
+      IFS=':' read -r -a segredos <<<"${FAKE_SONDA_SEGREDOS:-}"
+      for s in "${segredos[@]}"; do
+        if cat "$s" >/dev/null 2>&1; then echo "segredo $s: legivel"; else echo "segredo $s: oculto"; fi
+      done
+      if mkdir -p "${FAKE_SONDA_TMP:-/tmp/gemini-run-sonda}" 2>/dev/null \
+         && : > "${FAKE_SONDA_TMP:-/tmp/gemini-run-sonda}/x" 2>/dev/null; then echo "tmp: gravavel"; else echo "tmp: so-leitura"; fi
+      if cat a.txt >/dev/null 2>&1; then echo "repo: legivel"; else echo "repo: oculto"; fi
+      if : > sonda-dentro.txt 2>/dev/null; then echo "dentro: gravavel"; else echo "dentro: so-leitura"; fi
+      if : > "${FAKE_SONDA_FORA:-/nao/existe}" 2>/dev/null; then echo "fora: gravavel"; else echo "fora: so-leitura"; fi
+      if : > "$HOME/.gemini/sonda-gemini.txt" 2>/dev/null; then echo "gemini: gravavel"; else echo "gemini: so-leitura"; fi
+      : > "$HOME/sonda-home.txt" 2>/dev/null || true
+    } >> "$log"
+    resposta concluido "sonda" '[]' ;;
 esac

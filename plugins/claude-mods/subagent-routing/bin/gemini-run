@@ -8,8 +8,9 @@
 #   A tarefa vem no stdin.
 #
 # Sai 2 com uso errado; nos demais casos sai 0 e o resultado vai no campo "status".
-# Confinamento: o agy roda com o disco só leitura (bwrap), menos o worktree (modo escrita)
-# e ~/.gemini (dados do próprio agy). Ver docs/superpowers/specs/2026-11-26-agy-spike.md.
+# Confinamento (bwrap): disco só leitura, /tmp privado e $HOME escondido; voltam só a raiz do
+# repo (só leitura), ~/.gemini (dados do agy), o binário do agy e, no modo escrita, o worktree
+# (gravável). Ver docs/superpowers/specs/2026-11-26-agy-spike.md e a spec do roteamento.
 #
 # Env (testes): GEMINI_RUN_AGY (binário do agy), GEMINI_RUN_BWRAP (binário do bwrap),
 # GEMINI_RUN_TS (carimbo de tempo fixo).
@@ -41,7 +42,8 @@ done
 [ "$modo" = escrita ] || [ "$modo" = leitura ] || uso
 [[ "$timeout_execucao" =~ ^[0-9]+$ && "$timeout_total" =~ ^[0-9]+$ ]] || uso
 tarefa="$(cat)"
-raiz="$(cd "$raiz" && pwd)"
+# Caminho físico: dentro do sandbox o $HOME some, e um symlink que passa por ele quebraria.
+raiz="$(cd "$raiz" && pwd -P)"
 
 # Estado que vai para o JSON final.
 status="falhou"; motivo=""; resumo=""; arquivos='[]'; diffstat=""; worktree=""; branch=""; commit=""; base=""
@@ -80,7 +82,19 @@ validar_modelo() {
 # Comandos de leitura liberados ao Gemini nos dois modos (o agy casa `command()` por prefixo).
 # O headless não tem list_dir/find_by_name/grep_search: listar e buscar só pelo Bash.
 COMANDOS_LEITURA=(ls find grep rg wc head tail cat "git ls-files" "git grep")
-LISTA_LEITURA="ls, find, grep, rg, wc, head, tail, cat, git ls-files e git grep"
+# Liberados a mais na --revisao.
+COMANDOS_REVISAO=("git diff" "git log" "git show")
+
+juntar_pt() { # <itens…> → "a, b e c"
+  local n=$# i=0 x out=""
+  for x in "$@"; do
+    i=$((i + 1))
+    if (( i == 1 )); then out="$x"; elif (( i == n )); then out="$out e $x"; else out="$out, $x"; fi
+  done
+  printf '%s' "$out"
+}
+LISTA_LEITURA="$(juntar_pt "${COMANDOS_LEITURA[@]}")"
+LISTA_REVISAO="$(juntar_pt "${COMANDOS_LEITURA[@]}" "${COMANDOS_REVISAO[@]}")"
 
 # --settings do agy. Alvos de arquivo são diretórios (o agy casa por prefixo; ** não existe).
 montar_settings() { # <dir de trabalho> <pode escrever 0|1>
@@ -93,7 +107,8 @@ montar_settings() { # <dir de trabalho> <pode escrever 0|1>
     [ -n "$verificar" ] && regras="$(jq -c --arg c "$verificar" '. + ["command(" + $c + ")"]' <<<"$regras")"
   fi
   if (( revisao )); then
-    regras="$(jq -c '. + ["command(git diff)", "command(git log)", "command(git show)"]' <<<"$regras")"
+    regras="$(printf '%s\n' "${COMANDOS_REVISAO[@]}" | jq -Rsc --argjson r "$regras" \
+      '$r + (split("\n") | map(select(. != "") | "command(" + . + ")"))')"
   fi
   jq -cn --argjson a "$regras" '{permissions:{allow:$a}}'
 }
@@ -105,9 +120,21 @@ rodar_agy() { # <modelo> <dir de trabalho> <pode escrever 0|1> <prompt>
   limite=$(( timeout_total - SECONDS ))
   (( limite > timeout_execucao )) && limite=$timeout_execucao
   (( limite < 1 )) && limite=1
-  local -a bw=("$BWRAP" --die-with-parent --ro-bind / / --dev /dev --proc /proc)
+  dir="$(realpath "$dir")"
   mkdir -p "$HOME/.gemini"
-  bw+=(--bind "$HOME/.gemini" "$HOME/.gemini")
+  # A ordem importa: cada montagem cobre as anteriores no mesmo caminho.
+  #  1. o sistema inteiro só leitura, com /dev e /proc próprios;
+  #  2. /tmp privado e descartado (o run_command do agy cria /tmp/agy-plugin-cli-<n>);
+  #  3. o $HOME vira um tmpfs vazio: ~/.ssh, tokens e afins somem (o que se grava ali é descartado);
+  #  4. voltam só: ~/.gemini gravável (login, estado e logs do agy), o binário do agy só leitura
+  #     (fica em ~/.local/bin), a raiz só leitura e, no modo escrita, o worktree gravável por
+  #     cima dela. A raiz vem depois do ~/.gemini para ficar só leitura mesmo se estiver dentro dele.
+  # A raiz é montada mesmo fora do $HOME: se estiver em /tmp, o tmpfs do passo 2 a esconderia.
+  local -a bw=("$BWRAP" --die-with-parent --ro-bind / / --dev /dev --proc /proc
+    --tmpfs /tmp --tmpfs "$HOME_REAL"
+    --bind "$(realpath "$HOME/.gemini")" "$HOME_REAL/.gemini"
+    --ro-bind "$AGY_REAL" "$AGY_REAL"
+    --ro-bind "$raiz" "$raiz")
   if [ "$escreve" = 1 ]; then
     bw+=(--bind "$dir" "$dir"); modo_agy=accept-edits
   else
@@ -118,7 +145,7 @@ rodar_agy() { # <modelo> <dir de trabalho> <pode escrever 0|1> <prompt>
   local out err
   out="$(mktemp)"; err="$(mktemp)"
   set +e
-  timeout "$limite" "${bw[@]}" "$AGY" --model "$m" --mode "$modo_agy" \
+  timeout "$limite" "${bw[@]}" "$AGY_REAL" --model "$m" --mode "$modo_agy" \
     --output-format json --json-schema "$SCHEMA" --print-timeout "${limite}s" \
     --settings "$settings" -p "$prompt" >"$out" 2>"$err"
   codigo_agy=$?
@@ -193,11 +220,20 @@ fi
 if ! command -v "$AGY" >/dev/null 2>&1; then
   motivo="agy não encontrado no PATH (Antigravity CLI)"; escala=true; terminar
 fi
+# O agy roda pelo caminho real: se for um symlink no $HOME escondido, o alvo é que é montado.
+AGY_REAL="$(realpath "$(command -v "$AGY")")"
+# O $HOME físico (em alguns sistemas /home é symlink para /var/home).
+HOME_REAL="$(realpath "$HOME")"
+# Montar uma raiz que é o $HOME ou o contém devolveria o $HOME inteiro ao agy.
+if [ "$HOME_REAL" = / ] || [ "$raiz" = "$HOME_REAL" ] || [ "$raiz" = / ] || [[ "$HOME_REAL/" == "$raiz/"* ]]; then
+  motivo="raiz $raiz é o \$HOME ou o contém: o agy não pode ver o \$HOME inteiro; use a pasta do repo"
+  escala=true; terminar
+fi
 
 # --- Modo leitura ------------------------------------------------------------
 prompt_leitura() {
   local shell="O shell é limitado a comandos de leitura ($LISTA_LEITURA); qualquer outro será negado. Você não edita nada."
-  (( revisao )) && shell="O shell é limitado a comandos de leitura ($LISTA_LEITURA, git diff, git log e git show); qualquer outro será negado. Você não edita nada."
+  (( revisao )) && shell="O shell é limitado a comandos de leitura ($LISTA_REVISAO); qualquer outro será negado. Você não edita nada."
   printf '%s\n' "$shell" \
     "Ao terminar, responda no schema pedido (status, resumo, arquivos, duvidas)." "" "Tarefa:" "$tarefa"
 }

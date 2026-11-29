@@ -93,6 +93,66 @@ for c in "git diff" "git log" "git show"; do
 done
 assert_contains "revisão: prompt cita git diff, git log e git show" "git diff, git log e git show" "$LOG"
 
+# 4b. Sandbox: /tmp privado, $HOME escondido; só a raiz (leitura), ~/.gemini e o agy voltam.
+# O espião grava o argv do bwrap e repassa ao bwrap de verdade.
+ESPIAO="$TMP/bwrap-espiao"
+export BWRAP_ESPIAO_LOG="$TMP/bwrap.log"
+cat > "$ESPIAO" <<'EOF'
+#!/usr/bin/env bash
+printf '%s ' "$@" > "$BWRAP_ESPIAO_LOG"
+exec bwrap "$@"
+EOF
+chmod +x "$ESPIAO"
+# antes <a> <b> <texto>: a aparece antes de b
+antes() { # o argv tem quebras de linha (o prompt), então nada de awk por linha
+  local pre_a="${3%%"$1"*}" pre_b="${3%%"$2"*}"
+  [ "$pre_a" != "$3" ] && [ "$pre_b" != "$3" ] && (( ${#pre_a} < ${#pre_b} ))
+}
+OUT="$(GEMINI_RUN_BWRAP="$ESPIAO" roda --modelo gemini-4-hydrogen-medium --modo leitura)"
+ARGV="$(cat "$BWRAP_ESPIAO_LOG")"
+assert_eq "sandbox leitura: roda pelo espião" "concluido" "$(campo .status)"
+assert_contains "sandbox: /tmp privado" "--tmpfs /tmp " "$ARGV"
+assert_contains "sandbox: \$HOME escondido" "--tmpfs $HOME " "$ARGV"
+assert_contains "sandbox: raiz só leitura" "--ro-bind $REPO $REPO " "$ARGV"
+assert_contains "sandbox: ~/.gemini gravável" "--bind $HOME/.gemini $HOME/.gemini " "$ARGV"
+assert_contains "sandbox: agy só leitura" "--ro-bind $GEMINI_RUN_AGY $GEMINI_RUN_AGY " "$ARGV"
+assert_not_contains "sandbox: nunca monta o \$HOME (rw)" "--bind $HOME " "$ARGV"
+assert_not_contains "sandbox: nunca monta o \$HOME (ro)" "--ro-bind $HOME " "$ARGV"
+assert_not_contains "sandbox leitura: raiz nunca gravável" "--bind $REPO " "$ARGV"
+antes "--ro-bind / / " "--tmpfs /tmp " "$ARGV" && ok || nok "sandbox: tmpfs /tmp depois da raiz do sistema"
+antes "--tmpfs /tmp " "--tmpfs $HOME " "$ARGV" && ok || nok "sandbox: tmpfs \$HOME depois do /tmp"
+antes "--tmpfs $HOME " "--ro-bind $REPO $REPO " "$ARGV" && ok || nok "sandbox: raiz montada depois de esconder o \$HOME"
+antes "--tmpfs $HOME " "--bind $HOME/.gemini " "$ARGV" && ok || nok "sandbox: ~/.gemini montado depois de esconder o \$HOME"
+assert_contains "sandbox: mantém --die-with-parent, /dev e /proc" "--die-with-parent --ro-bind / / --dev /dev --proc /proc " "$ARGV"
+
+# Comportamento com o bwrap de verdade: a sonda do agy falso tenta ler e escrever.
+mkdir -p "$HOME/.ssh"; echo segredo > "$HOME/.ssh/known_hosts"
+echo segredo > "$TMP/fora-do-repo.txt"
+export FAKE_SONDA_SEGREDOS="$HOME/.ssh/known_hosts:$TMP/fora-do-repo.txt"
+export FAKE_SONDA_TMP="/tmp/gemini-run-sonda-$$-$RANDOM"
+export FAKE_SONDA_FORA="$REPO/fora.txt"
+OUT="$(FAKE_AGY_MODO=sonda roda --modelo gemini-4-hydrogen-medium --modo leitura)"
+LOG="$(cat "$FAKE_AGY_LOG")"
+assert_eq "sonda leitura: status" "concluido" "$(campo .status)"
+assert_contains "sonda leitura: ~/.ssh oculto" "segredo $HOME/.ssh/known_hosts: oculto" "$LOG"
+assert_contains "sonda leitura: /tmp fora do repo oculto" "segredo $TMP/fora-do-repo.txt: oculto" "$LOG"
+assert_contains "sonda leitura: /tmp gravável" "tmp: gravavel" "$LOG"
+assert_contains "sonda leitura: repo legível" "repo: legivel" "$LOG"
+assert_contains "sonda leitura: repo não gravável" "dentro: so-leitura" "$LOG"
+assert_contains "sonda leitura: ~/.gemini gravável" "gemini: gravavel" "$LOG"
+[ ! -e "$FAKE_SONDA_TMP" ] && ok || nok "sonda leitura: o /tmp do sandbox é descartado"
+[ ! -e "$HOME/sonda-home.txt" ] && ok || nok "sonda leitura: escrita no \$HOME do sandbox é descartada"
+[ ! -e "$REPO/sonda-dentro.txt" ] && ok || nok "sonda leitura: nada escrito na raiz"
+rm -f "$HOME/.gemini/sonda-gemini.txt"
+
+# Raiz que é o $HOME (ou o contém) exporia o $HOME inteiro: recusada.
+OUT="$(printf 'x' | "$RUN" --raiz "$HOME" --modelo gemini-4-hydrogen-medium --modo leitura)"
+assert_eq "raiz = \$HOME: falhou" "falhou" "$(campo .status)"
+assert_contains "raiz = \$HOME: motivo" "HOME" "$(campo .motivo)"
+assert_eq "raiz = \$HOME: escala" "true" "$(campo .escalar)"
+OUT="$(printf 'x' | "$RUN" --raiz / --modelo gemini-4-hydrogen-medium --modo leitura)"
+assert_eq "raiz = /: falhou" "falhou" "$(campo .status)"
+
 # 5. agy ou bwrap ausentes escalam
 OUT="$(GEMINI_RUN_AGY=/nao/existe roda --modelo gemini-4-hydrogen-medium --modo leitura)"
 assert_eq "agy ausente: status" "falhou" "$(campo .status)"
@@ -159,6 +219,22 @@ assert_contains "escrita: prompt avisa que o resto é negado" "será negado" "$L
 assert_contains "escrita: prompt manda editar com as ferramentas de arquivo" "ferramentas de arquivo" "$LOG"
 assert_not_contains "escrita: prompt não diz mais que não há shell" "Não há shell" "$LOG"
 assert_contains "escrita: prompt diz que o motor roda a verificação" "O motor roda a verificação" "$LOG"
+
+# 8a. Sandbox da escrita: o worktree volta gravável por cima da raiz só leitura.
+OUT="$(GEMINI_RUN_BWRAP="$ESPIAO" FAKE_AGY_MODO=sonda TAREFA="Sonda escrita" roda --modelo gemini-4-hydrogen-high --modo escrita)"
+ARGV="$(cat "$BWRAP_ESPIAO_LOG")"; LOG="$(cat "$FAKE_AGY_LOG")"; WT="$(campo .worktree)"
+assert_contains "sandbox escrita: worktree gravável" "--bind $WT $WT " "$ARGV"
+assert_contains "sandbox escrita: raiz só leitura" "--ro-bind $REPO $REPO " "$ARGV"
+antes "--ro-bind $REPO $REPO " "--bind $WT $WT " "$ARGV" && ok || nok "sandbox escrita: worktree montado depois da raiz"
+antes "--tmpfs $HOME " "--ro-bind $REPO $REPO " "$ARGV" && ok || nok "sandbox escrita: raiz depois de esconder o \$HOME"
+assert_not_contains "sandbox escrita: nunca monta o \$HOME" "--bind $HOME " "$ARGV"
+assert_contains "sonda escrita: worktree gravável" "dentro: gravavel" "$LOG"
+assert_contains "sonda escrita: raiz fora do worktree não gravável" "fora: so-leitura" "$LOG"
+assert_contains "sonda escrita: ~/.ssh oculto" "segredo $HOME/.ssh/known_hosts: oculto" "$LOG"
+assert_contains "sonda escrita: /tmp gravável" "tmp: gravavel" "$LOG"
+[ -e "$WT/sonda-dentro.txt" ] && ok || nok "sonda escrita: escrita no worktree persiste"
+[ ! -e "$REPO/fora.txt" ] && ok || nok "sonda escrita: nada escrito na raiz"
+rm -f "$HOME/.gemini/sonda-gemini.txt"
 
 # 8b. Escrita: verificação passa mas o Gemini não devolveu relato (Bash negado no fim)
 OUT="$(FAKE_AGY_MODO=edita-sem-relato TAREFA="Sem relato" roda --modelo gemini-4-neon-high --modo escrita --verificar 'test -f alterado.txt')"

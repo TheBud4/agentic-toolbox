@@ -132,8 +132,11 @@ que travavam a sessão.
   buscar só é possível pelo Bash, e sem regra de comando uma tarefa de leitura só abre caminhos já conhecidos e
   termina `bloqueado`. Seguem valendo `git diff`/`git log`/`git show` na `--revisao` e `command(<verificar>)` na
   `escrita`; nunca `command(*)`, prefixo vazio ou `--dangerously-skip-permissions`. Ressalva aceita: o prefixo `find`
-  também admite `find -exec` (e `rg --pre`), então a contenção é o `bwrap` (nenhuma escrita fora do worktree; a rede
-  não é bloqueada).
+  também admite `find -exec` (e `rg --pre`), e os comandos aceitam caminhos absolutos; a contenção é o `bwrap`.
+  Com o `$HOME` escondido (2026-11-28, ver a decisão do portão), o Gemini só lê o repo, os caminhos do sistema
+  (`/etc`, `/usr`…) e `~/.gemini`; nada fora do repo no `$HOME` (`~/.ssh`, tokens) nem o `/tmp` real. Não há escrita
+  fora do worktree (o `/tmp` e o `$HOME` do sandbox são tmpfs descartados). Seguem possíveis: `find -exec`/`rg --pre`
+  dentro do sandbox, e a rede, que não é bloqueada.
 
 ### Mod (`subagent-routing`)
 
@@ -205,9 +208,18 @@ que travavam a sessão.
 ### Decisão do portão (usuário, 2026-11-26, depois do spike)
 
 O spike (`2026-11-26-agy-spike.md`) mostrou que o `agy` não confina a escrita sozinho. Escolhida a saída
-**`bwrap`**: o motor roda o `agy` dentro de `bwrap --ro-bind / / --dev /dev --proc /proc --bind <worktree>
-<worktree> --bind ~/.gemini ~/.gemini --chdir <worktree>` (modo `leitura`: sem nenhum `--bind` de escrita
-além de `~/.gemini`). No `--settings`, `allow` de `read_file`/`write_file` com alvo **diretório** (sem `**`).
+**`bwrap`**: o motor roda o `agy` dentro de `bwrap --die-with-parent --ro-bind / / --dev /dev --proc /proc
+--tmpfs /tmp --tmpfs $HOME --bind ~/.gemini ~/.gemini --ro-bind <agy> <agy> --ro-bind <raiz> <raiz>
+[--bind <worktree> <worktree>] --chdir <dir>` (modo `leitura`: sem nenhum `--bind` de escrita além de `~/.gemini`).
+Endurecido em 2026-11-28 (decisão do usuário, após os testes reais de aceitação): o `/tmp` privado deixa o
+`run_command` do `agy` criar `/tmp/agy-plugin-cli-<n>` (com o `/` só leitura, ele falhava e nenhum comando de leitura
+rodava); o tmpfs no `$HOME` esconde o resto da casa, e voltam só `~/.gemini` (login e estado do `agy`), o binário do
+`agy` (fica em `~/.local/bin`) e a raiz, só leitura; na `escrita` o worktree é montado gravável por cima da raiz (a
+ordem importa). Nenhum outro caminho do `$HOME` foi preciso: o login fica em `~/.gemini`
+(`~/.config/antigravity/plugin-secrets.json` só serve a servidores MCP de plugins, que ficam de fora). Caminhos
+resolvidos com `realpath`/`pwd -P` (raiz, worktree, `~/.gemini`, `$HOME` e o binário do `agy`, que roda pelo caminho
+real). A raiz é montada mesmo fora do `$HOME` (no `/tmp`, o tmpfs a esconderia). Raiz igual ao `$HOME`, que o contém
+ou `/`: o motor recusa (`status: falhou`, `escalar: true`), porque devolveria o `$HOME` inteiro. No `--settings`, `allow` de `read_file`/`write_file` com alvo **diretório** (sem `**`).
 Sem camada de `deny`: como `deny` casa por prefixo e vence o `allow`, negar a raiz do repo ou o `$HOME`
 bloquearia o próprio worktree; a garantia é o `bwrap`. O worktree fica em `<raiz>/.worktrees/` como previsto. Sem `bwrap` no PATH: o motor não roda o `agy` (`status: falhou`, motivo
 pedindo o pacote `bubblewrap`, `escalar: true`). Resultado estruturado lido de `.structured_output`.
