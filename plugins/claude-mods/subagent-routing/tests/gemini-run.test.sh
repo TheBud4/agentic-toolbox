@@ -60,6 +60,23 @@ assert_contains "leitura: json" "arg: json" "$LOG"
 assert_contains "leitura: cwd na raiz" "cwd: $REPO" "$LOG"
 assert_not_contains "leitura: sem regra de comando" "command(" "$LOG"
 assert_eq "leitura: tentativas" "1" "$(campo '.tentativas | length')"
+assert_contains "leitura: prompt avisa que não há shell" "Não há shell nem terminal" "$LOG"
+assert_contains "leitura: prompt pede o schema" "responda no schema pedido" "$LOG"
+assert_contains "leitura: prompt traz a tarefa" "tarefa de teste" "$LOG"
+
+# 3b. Ação negada no headless ou saída vazia não são sucesso (achado no teste real do agy)
+for modo in negado negado-lista; do
+  OUT="$(FAKE_AGY_MODO=$modo roda --modelo gemini-4-hydrogen-medium --modo leitura)"
+  assert_eq "$modo leitura: status" "falhou" "$(campo .status)"
+  assert_contains "$modo leitura: motivo nomeia a ação" "Bash (command)" "$(campo .motivo)"
+  assert_contains "$modo leitura: motivo diz negado" "negad" "$(campo .motivo)"
+  assert_eq "$modo leitura: escala" "true" "$(campo .escalar)"
+  assert_eq "$modo leitura: uma tentativa" '[{"modelo":"gemini-4-hydrogen-medium","status":"falhou"}]' "$(jq -c .tentativas <<<"$OUT")"
+done
+OUT="$(FAKE_AGY_MODO=vazio roda --modelo gemini-4-hydrogen-medium --modo leitura)"
+assert_eq "vazio leitura: status" "falhou" "$(campo .status)"
+assert_contains "vazio leitura: motivo" "saída vazia" "$(campo .motivo)"
+assert_eq "vazio leitura: escala" "true" "$(campo .escalar)"
 
 # 4. Revisão libera git diff/log/show
 OUT="$(roda --modelo gemini-4-neon-xhigh --modo leitura --revisao)"
@@ -125,6 +142,18 @@ assert_contains "escrita: mensagem gemini:" "gemini: " "$MSG"
 assert_not_contains "escrita: sem Co-Authored-By" "Co-Authored-By" "$MSG"
 assert_eq "escrita: commit é o HEAD do worktree" "$(git -C "$WT" rev-parse HEAD)" "$(campo .commit)"
 assert_eq "escrita: diff base..commit só tem o do Gemini" "alterado.txt" "$(git -C "$WT" diff --name-only "$(campo .base)" "$(campo .commit)")"
+assert_contains "escrita: prompt avisa que não há shell" "Não há shell nem terminal" "$LOG"
+assert_contains "escrita: prompt diz que o motor roda a verificação" "o motor roda" "$LOG"
+
+# 8b. Escrita: verificação passa mas o Gemini não devolveu relato (Bash negado no fim)
+OUT="$(FAKE_AGY_MODO=edita-sem-relato TAREFA="Sem relato" roda --modelo gemini-4-neon-high --modo escrita --verificar 'test -f alterado.txt')"
+WT="$(campo .worktree)"
+assert_eq "sem relato: concluido" "concluido" "$(campo .status)"
+assert_eq "sem relato: relato nulo" "null" "$(campo .relato_gemini)"
+assert_contains "sem relato: resumo explica" "não devolveu relato" "$(campo .resumo)"
+assert_contains "sem relato: resumo cita a negação" "Bash (command)" "$(campo .resumo)"
+assert_eq "sem relato: uma tentativa" "1" "$(campo '.tentativas | length')"
+assert_eq "sem relato: commit padrão" "gemini: tarefa concluída" "$(git -C "$WT" log -1 --format=%s)"
 
 # 9. Verificação com aspas e pipe chega intacta
 OUT="$(FAKE_AGY_MODO=ok TAREFA="Aspas" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'printf "%s\n" "a b" | grep -q "a b"')"
@@ -149,6 +178,19 @@ CHAMADA3LS="$(awk '/^=== chamada/{n++} n==3' <<<"$LOG" | grep '^ls:')"
 assert_not_contains "cadeia: troca de modelo parte do snapshot" "tentativa-" "$CHAMADA3LS"
 assert_contains "cadeia: neon na 3ª" "arg: gemini-4-neon-high" "$(awk '/^=== chamada/{n++} n==3' <<<"$LOG")"
 
+# 10b. Escrita: ação negada sem mudança gasta tentativa, a 2ª recebe a negação e a cadeia escala
+OUT="$(FAKE_AGY_MODO=negado TAREFA="Negado" roda --modelo gemini-4-hydrogen-high --modo escrita \
+  --verificar true --escalar gemini-4-neon-high)"
+LOG="$(cat "$FAKE_AGY_LOG")"
+assert_eq "negado escrita: status" "falhou" "$(campo .status)"
+assert_eq "negado escrita: tentativas" '["gemini-4-hydrogen-high","gemini-4-hydrogen-high","gemini-4-neon-high"]' "$(jq -c '[.tentativas[].modelo]' <<<"$OUT")"
+assert_eq "negado escrita: todas falharam" '["falhou","falhou","falhou"]' "$(jq -c '[.tentativas[].status]' <<<"$OUT")"
+assert_eq "negado escrita: escala" "true" "$(campo .escalar)"
+assert_contains "negado escrita: motivo" "Bash (command)" "$(campo .motivo)"
+assert_eq "negado escrita: sem commit" "null" "$(campo .commit)"
+assert_contains "negado escrita: 2ª tentativa recebe a negação" "Bash (command)" "$(awk '/^=== chamada/{n++} n==2' <<<"$LOG")"
+assert_not_contains "negado escrita: nunca pula permissões" "dangerously" "$LOG"
+
 # 11. Timeouts
 INICIO=$SECONDS
 OUT="$(FAKE_AGY_MODO=dorme TAREFA="Dormir" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar true --timeout-execucao 2)"
@@ -158,7 +200,11 @@ assert_eq "timeout por execução: escala" "true" "$(campo .escalar)"
 (( SECONDS - INICIO < 10 )) && ok || nok "timeout por execução: termina em menos de 10 s"
 OUT="$(FAKE_AGY_MODO=dorme TAREFA="Dormir total" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar true \
   --timeout-execucao 2 --timeout-total 3 --escalar gemini-4-neon-high)"
-assert_eq "timeout da cadeia: para antes da 3ª" "2" "$(campo '.tentativas | length')"
+# O SECONDS do bash conta segundos inteiros do relógio: conforme o instante de partida, o teto de
+# 3 s já estoura depois da 1ª execução. O que importa é não chegar à 3ª.
+n="$(campo '.tentativas | length')"
+(( n >= 1 && n <= 2 )) && ok || nok "timeout da cadeia: para antes da 3ª (obtido $n tentativas)"
+assert_contains "timeout da cadeia: motivo" "tempo" "$(campo .motivo)"
 
 echo "Resultado: $pass/$((pass + fail)) testes passaram ($fail falhas)"
 (( fail == 0 ))

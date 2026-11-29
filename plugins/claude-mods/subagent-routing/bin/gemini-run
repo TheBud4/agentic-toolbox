@@ -120,13 +120,44 @@ rodar_agy() { # <modelo> <dir de trabalho> <pode escrever 0|1> <prompt>
   rm -f "$out" "$err"
 }
 
-# cota | login | tempo | outra | ok
+# cota | login | tempo | outra | negado | vazio | ok
+# negado/vazio: o agy diz SUCCESS mas não devolve relato nem resposta. Acontece quando o Gemini
+# pede uma ferramenta que o modo headless não concede (ex.: Bash): a ação vai para denied_actions
+# e o stderr diz "no output produced". Não é sucesso.
 classificar_falha() {
   if (( codigo_agy == 124 )); then echo tempo; return; fi
   if grep -qiE 'exhausted your quota|RESOURCE_EXHAUSTED|MODEL_CAPACITY_EXHAUSTED|quota' <<<"$erro_agy$saida_agy"; then echo cota; return; fi
   if grep -qiE 'UNAUTHENTICATED|\b401\b|sign in|not logged in' <<<"$erro_agy$saida_agy"; then echo login; return; fi
   if (( codigo_agy != 0 )) || [ "$(jq -r '.status // empty' <<<"$saida_agy" 2>/dev/null)" != SUCCESS ]; then echo outra; return; fi
+  if [ "$(jq -r 'if .structured_output != null or ((.response // "") | tostring | length) > 0
+                 then "sim" else "nao" end' <<<"$saida_agy" 2>/dev/null)" != sim ]; then
+    if [ -n "$(acoes_negadas)" ] || grep -qi 'no output produced' <<<"$erro_agy"; then echo negado; else echo vazio; fi
+    return
+  fi
   echo ok
+}
+
+# Ações negadas pelo agy, como "Bash (command), …". O agy já mandou denied_actions como lista e
+# como string com a lista em JSON; aceita os dois.
+acoes_negadas() {
+  jq -r '(.denied_actions // []) | (if type == "string" then (fromjson? // []) else . end)
+    | if type == "array" then
+        map(if type == "object" then
+              (if .display_name and .action then "\(.display_name) (\(.action))"
+               else (.display_name // .action // empty) end)
+            else empty end) | unique | join(", ")
+      else "" end' <<<"$saida_agy" 2>/dev/null || true
+}
+
+# Motivo em pt-BR para negado/vazio.
+motivo_sem_saida() { # <negado|vazio>
+  local acoes
+  if [ "$1" = negado ]; then
+    acoes="$(acoes_negadas)"
+    echo "o Gemini tentou usar ${acoes:-uma ferramenta sem permissão}, negado no modo headless; nenhuma saída"
+  else
+    echo "o agy terminou sem relato nem resposta (saída vazia)"
+  fi
 }
 
 # Lê o resultado estruturado (.structured_output) do JSON do agy.
@@ -157,8 +188,15 @@ if ! command -v "$AGY" >/dev/null 2>&1; then
 fi
 
 # --- Modo leitura ------------------------------------------------------------
+prompt_leitura() {
+  local shell="Não há shell nem terminal: você só pode ler arquivos."
+  (( revisao )) && shell="Não há shell nem terminal além de git diff, git log e git show: no mais, você só pode ler arquivos."
+  printf '%s\n' "$shell" \
+    "Ao terminar, responda no schema pedido (status, resumo, arquivos, duvidas)." "" "Tarefa:" "$tarefa"
+}
+
 if [ "$modo" = leitura ]; then
-  rodar_agy "$modelo" "$raiz" 0 "$tarefa"
+  rodar_agy "$modelo" "$raiz" 0 "$(prompt_leitura)"
   falha="$(classificar_falha)"
   case "$falha" in
     ok)
@@ -168,6 +206,7 @@ if [ "$modo" = leitura ]; then
     cota) motivo="cota do Gemini esgotada"; escala=true ;;
     login) motivo="agy sem login (rode agy e entre na conta)"; escala=true ;;
     tempo) motivo="tempo esgotado (${timeout_execucao}s)"; escala=true ;;
+    negado|vazio) motivo="$(motivo_sem_saida "$falha")"; escala=true ;;
     *) motivo="agy falhou (código $codigo_agy): $(tail -n 3 <<<"$erro_agy" | tr '\n' ' ')"; escala=true ;;
   esac
   registrar_tentativa "$modelo" "$status"
@@ -242,7 +281,7 @@ medir_mudancas() {
 prompt_escrita() {
   printf '%s\n' "Você está num worktree git isolado: $worktree." \
     "Faça a tarefa abaixo editando só arquivos dentro dele. Não faça commit nem mude de branch." \
-    "${verificar:+O resultado será conferido com: $verificar}" \
+    "Não há shell nem terminal: você só pode ler e editar arquivos.${verificar:+ Depois, o motor roda a verificação (não você): $verificar}" \
     "Ao terminar, responda no schema pedido (status, resumo, arquivos, duvidas)." "" "Tarefa:" "$tarefa"
 }
 
@@ -251,7 +290,7 @@ prompt_escrita() {
 # Cota, login, Gemini bloqueado ou falta de verificação encerram a cadeia na hora.
 executar_cadeia() {
   local -a modelos=("$modelo")
-  local m tentativa max falha falha_anterior="" primeiro=1 estado_gemini
+  local m tentativa max falha falha_anterior="" primeiro=1 estado_gemini sem_relato resumo_gemini
   if [ -n "$escalar" ]; then
     local -a extra
     IFS=',' read -r -a extra <<<"$escalar"
@@ -276,7 +315,7 @@ executar_cadeia() {
       fi
       local prompt
       prompt="$(prompt_escrita)"
-      [ -n "$falha_anterior" ] && prompt="$prompt"$'\n\n'"A tentativa anterior não passou na verificação. Saída:"$'\n'"$falha_anterior"$'\n'"Corrija a partir do estado atual do worktree."
+      [ -n "$falha_anterior" ] && prompt="$prompt"$'\n\n'"A tentativa anterior falhou: $falha_anterior"$'\n'"Corrija a partir do estado atual do worktree."
       rodar_agy "$m" "$worktree" 1 "$prompt"
       falha="$(classificar_falha)"
       case "$falha" in
@@ -287,24 +326,38 @@ executar_cadeia() {
         outra) motivo="agy falhou (código $codigo_agy): $(tail -n 3 <<<"$erro_agy" | tr '\n' ' ')"
           falha_anterior="$motivo"; registrar_tentativa "$m" falhou; continue ;;
       esac
-      modelo="$m"
       extrair_relato
       medir_mudancas
+      # Sem relato nem resposta: se o worktree mudou, o diff e a verificação decidem; senão, a
+      # tentativa falhou e a próxima recebe a negação.
+      sem_relato=""
+      if [ "$falha" = negado ] || [ "$falha" = vazio ]; then
+        sem_relato="$(motivo_sem_saida "$falha")"
+        if [ "$arquivos" = '[]' ]; then
+          motivo="$sem_relato"
+          falha_anterior="$motivo. Não tente rodar comandos: só leia e edite arquivos, e responda no schema pedido."
+          registrar_tentativa "$m" falhou; continue
+        fi
+      fi
+      modelo="$m"
       estado_gemini="$(jq -r '.status // "concluido"' <<<"$relato" 2>/dev/null || echo concluido)"
       if [ "$estado_gemini" = bloqueado ]; then
         status=bloqueado; motivo="o Gemini parou: veja duvidas"; registrar_tentativa "$m" bloqueado; return
       fi
+      resumo_gemini="$resumo" # a mensagem do commit usa o que o Gemini disse, não o texto de reserva
+      if [ -n "$sem_relato" ]; then resumo="o Gemini não devolveu relato ($sem_relato); veja o diff"
+      elif [ -z "$resumo" ]; then resumo="o Gemini não devolveu relato; veja o diff"; fi
       if [ -z "$verificar" ]; then
         status=sem_verificacao; motivo="sem comando de verificação: nada foi commitado; verifique antes de integrar"
         registrar_tentativa "$m" sem_verificacao; return
       fi
       if verificar_no_worktree; then
-        git_wt commit -q --allow-empty -m "gemini: ${resumo:-tarefa concluída}"
+        git_wt commit -q --allow-empty -m "gemini: ${resumo_gemini:-tarefa concluída}"
         commit="$(git -C "$worktree" rev-parse HEAD)"
         status=concluido; motivo=""; escala=false; registrar_tentativa "$m" concluido; return
       fi
-      motivo="verificação falhou"
-      falha_anterior="$(jq -r '.ultimas_linhas' <<<"$verificacao")"
+      motivo="verificação falhou${sem_relato:+ ($sem_relato)}"
+      falha_anterior="$motivo. Saída:"$'\n'"$(jq -r '.ultimas_linhas' <<<"$verificacao")"
       registrar_tentativa "$m" falhou
     done
   done

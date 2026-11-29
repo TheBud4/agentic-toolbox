@@ -117,6 +117,14 @@ que travavam a sessão.
   tentativa recebe a saída da falha), tenta o próximo da cadeia Gemini; esgotada a cadeia, devolve
   `escalar: true` para o Claude seguir com `opus`.
 - Sem `agy` no PATH, sem login ou com cota esgotada: sai com `status: falhou`, motivo claro e `escalar: true`.
+- `SUCCESS` do `agy` sem `.structured_output` e sem `.response` não é sucesso (achado no teste real): é o que
+  sai quando o Gemini pede uma ferramenta que o modo headless nega (ex.: Bash, em `denied_actions`, que pode vir
+  como lista ou como string JSON; stderr "no output produced"). O motor classifica como `negado` (ou `vazio`, sem
+  negação), conta a tentativa como `tempo`/`outra` (nova tentativa com a negação no prompt, depois escala) e o
+  `motivo` nomeia a ação: "o Gemini tentou usar Bash (command), negado no modo headless; nenhuma saída". Nunca
+  `--dangerously-skip-permissions` nem `command(*)`. Na `escrita`, se o worktree mudou, o diff e a verificação
+  decidem: passou, fica `concluido` com `resumo` de reserva ("o Gemini não devolveu relato…; veja o diff").
+  O prompt diz ao Gemini que não há shell (só ler e, na `escrita`, editar; a verificação é do motor).
 
 ### Mod (`subagent-routing`)
 

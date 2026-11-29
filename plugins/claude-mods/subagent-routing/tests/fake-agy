@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # agy falso para os testes do bin/gemini-run. Grava os argumentos, o cwd e o prompt em
 # $FAKE_AGY_LOG e responde no formato real do agy (--output-format json, ver o spike).
-#   FAKE_AGY_MODO: ok | edita | falha-verif | cota | sem-login | dorme
+#   FAKE_AGY_MODO: ok | edita | falha-verif | cota | sem-login | dorme | negado | negado-lista |
+#                  vazio | edita-sem-relato
 set -uo pipefail
 
 log="${FAKE_AGY_LOG:-/dev/null}"
@@ -25,6 +26,18 @@ resposta() { # <status-estruturado> <resumo> <arquivos-json>
       usage:{input_tokens:1, output_tokens:1}}'
 }
 
+# Saída real do agy quando uma ferramenta pede uma permissão que o modo headless não concede:
+# SUCCESS, response vazio, sem structured_output e a ação em denied_actions (o agy já mandou
+# esse campo como string JSON e como lista; os dois formatos são testados).
+negado() { # <string|lista>
+  local negadas='[{"action":"command","display_name":"Bash"}]'
+  jq -cn --arg fmt "$1" --argjson n "$negadas" \
+    '{conversation_id:"fake", status:"SUCCESS", response:"", duration_seconds:"4.34", num_turns:"1",
+      usage:({input_tokens:1, output_tokens:1} | tojson),
+      denied_actions:(if $fmt == "string" then ($n | tojson) else $n end)}'
+  echo 'jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under permissions.allow in settings.json (e.g. command(<target>)). Alternatively, re-run with --dangerously-skip-permissions to auto-approve all tools.' >&2
+}
+
 case "${FAKE_AGY_MODO:-ok}" in
   ok) resposta concluido "resumo-fake" '[]' ;;
   edita) echo "feito" > alterado.txt; resposta concluido "criei alterado.txt" '["alterado.txt"]' ;;
@@ -32,4 +45,8 @@ case "${FAKE_AGY_MODO:-ok}" in
   cota) echo "Error: You have exhausted your quota on this model." >&2; exit 1 ;;
   sem-login) echo "Error: UNAUTHENTICATED (401): please sign in." >&2; exit 1 ;;
   dorme) sleep 30; resposta concluido "acordei" '[]' ;;
+  negado) negado string ;;
+  negado-lista) negado lista ;;
+  vazio) jq -cn '{conversation_id:"fake", status:"SUCCESS", response:"", usage:{input_tokens:1, output_tokens:1}}' ;;
+  edita-sem-relato) echo "feito" > alterado.txt; negado string ;;
 esac
