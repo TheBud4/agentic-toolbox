@@ -58,9 +58,16 @@ assert_contains "leitura: --mode plan" "arg: plan" "$LOG"
 assert_contains "leitura: modelo" "arg: gemini-4-hydrogen-medium" "$LOG"
 assert_contains "leitura: json" "arg: json" "$LOG"
 assert_contains "leitura: cwd na raiz" "cwd: $REPO" "$LOG"
-assert_not_contains "leitura: sem regra de comando" "command(" "$LOG"
+for c in ls find grep rg wc head tail cat "git ls-files" "git grep"; do
+  assert_contains "leitura: command($c)" "command($c)" "$LOG"
+done
+assert_not_contains "leitura: sem command(*)" "command(*)" "$LOG"
+assert_not_contains "leitura: sem command vazio" "command()" "$LOG"
+assert_not_contains "leitura: sem git diff fora da revisão" "command(git diff)" "$LOG"
 assert_eq "leitura: tentativas" "1" "$(campo '.tentativas | length')"
-assert_contains "leitura: prompt avisa que não há shell" "Não há shell nem terminal" "$LOG"
+assert_contains "leitura: prompt lista os comandos de leitura" "ls, find, grep, rg, wc, head, tail, cat, git ls-files e git grep" "$LOG"
+assert_contains "leitura: prompt avisa que o resto é negado" "será negado" "$LOG"
+assert_not_contains "leitura: prompt não diz mais que não há shell" "Não há shell" "$LOG"
 assert_contains "leitura: prompt pede o schema" "responda no schema pedido" "$LOG"
 assert_contains "leitura: prompt traz a tarefa" "tarefa de teste" "$LOG"
 
@@ -84,6 +91,7 @@ LOG="$(cat "$FAKE_AGY_LOG")"
 for c in "git diff" "git log" "git show"; do
   assert_contains "revisão: command($c)" "command($c)" "$LOG"
 done
+assert_contains "revisão: prompt cita git diff, git log e git show" "git diff, git log e git show" "$LOG"
 
 # 5. agy ou bwrap ausentes escalam
 OUT="$(GEMINI_RUN_AGY=/nao/existe roda --modelo gemini-4-hydrogen-medium --modo leitura)"
@@ -133,6 +141,10 @@ assert_contains "escrita: cwd no worktree" "cwd: $WT" "$LOG"
 assert_contains "escrita: write_file só no worktree" "write_file($WT)" "$LOG"
 assert_contains "escrita: command da verificação" "command(test -f alterado.txt)" "$LOG"
 assert_not_contains "escrita: nenhuma regra (*)" "(*)" "$LOG"
+assert_not_contains "escrita: sem command vazio" "command()" "$LOG"
+for c in ls find grep rg wc head tail cat "git ls-files" "git grep"; do
+  assert_contains "escrita: command($c)" "command($c)" "$LOG"
+done
 assert_eq "escrita: concluido" "concluido" "$(campo .status)"
 assert_eq "escrita: verificação passou" "0" "$(campo .verificacao.exit)"
 assert_eq "escrita: arquivos pelo git" '["alterado.txt"]' "$(jq -c .arquivos <<<"$OUT")"
@@ -142,8 +154,11 @@ assert_contains "escrita: mensagem gemini:" "gemini: " "$MSG"
 assert_not_contains "escrita: sem Co-Authored-By" "Co-Authored-By" "$MSG"
 assert_eq "escrita: commit é o HEAD do worktree" "$(git -C "$WT" rev-parse HEAD)" "$(campo .commit)"
 assert_eq "escrita: diff base..commit só tem o do Gemini" "alterado.txt" "$(git -C "$WT" diff --name-only "$(campo .base)" "$(campo .commit)")"
-assert_contains "escrita: prompt avisa que não há shell" "Não há shell nem terminal" "$LOG"
-assert_contains "escrita: prompt diz que o motor roda a verificação" "o motor roda" "$LOG"
+assert_contains "escrita: prompt lista os comandos de leitura" "ls, find, grep, rg, wc, head, tail, cat, git ls-files e git grep" "$LOG"
+assert_contains "escrita: prompt avisa que o resto é negado" "será negado" "$LOG"
+assert_contains "escrita: prompt manda editar com as ferramentas de arquivo" "ferramentas de arquivo" "$LOG"
+assert_not_contains "escrita: prompt não diz mais que não há shell" "Não há shell" "$LOG"
+assert_contains "escrita: prompt diz que o motor roda a verificação" "O motor roda a verificação" "$LOG"
 
 # 8b. Escrita: verificação passa mas o Gemini não devolveu relato (Bash negado no fim)
 OUT="$(FAKE_AGY_MODO=edita-sem-relato TAREFA="Sem relato" roda --modelo gemini-4-neon-high --modo escrita --verificar 'test -f alterado.txt')"

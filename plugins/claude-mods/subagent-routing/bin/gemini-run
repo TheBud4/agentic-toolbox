@@ -77,10 +77,17 @@ validar_modelo() {
   esac
 }
 
+# Comandos de leitura liberados ao Gemini nos dois modos (o agy casa `command()` por prefixo).
+# O headless não tem list_dir/find_by_name/grep_search: listar e buscar só pelo Bash.
+COMANDOS_LEITURA=(ls find grep rg wc head tail cat "git ls-files" "git grep")
+LISTA_LEITURA="ls, find, grep, rg, wc, head, tail, cat, git ls-files e git grep"
+
 # --settings do agy. Alvos de arquivo são diretórios (o agy casa por prefixo; ** não existe).
 montar_settings() { # <dir de trabalho> <pode escrever 0|1>
   local dir="$1" escreve="$2" regras
   regras="$(jq -cn --arg d "$dir" '["read_file(" + $d + ")"]')"
+  regras="$(printf '%s\n' "${COMANDOS_LEITURA[@]}" | jq -Rsc --argjson r "$regras" \
+    '$r + (split("\n") | map(select(. != "") | "command(" + . + ")"))')"
   if [ "$escreve" = 1 ]; then
     regras="$(jq -c --arg d "$dir" '. + ["write_file(" + $d + ")"]' <<<"$regras")"
     [ -n "$verificar" ] && regras="$(jq -c --arg c "$verificar" '. + ["command(" + $c + ")"]' <<<"$regras")"
@@ -189,8 +196,8 @@ fi
 
 # --- Modo leitura ------------------------------------------------------------
 prompt_leitura() {
-  local shell="Não há shell nem terminal: você só pode ler arquivos."
-  (( revisao )) && shell="Não há shell nem terminal além de git diff, git log e git show: no mais, você só pode ler arquivos."
+  local shell="O shell é limitado a comandos de leitura ($LISTA_LEITURA); qualquer outro será negado. Você não edita nada."
+  (( revisao )) && shell="O shell é limitado a comandos de leitura ($LISTA_LEITURA, git diff, git log e git show); qualquer outro será negado. Você não edita nada."
   printf '%s\n' "$shell" \
     "Ao terminar, responda no schema pedido (status, resumo, arquivos, duvidas)." "" "Tarefa:" "$tarefa"
 }
@@ -281,7 +288,7 @@ medir_mudancas() {
 prompt_escrita() {
   printf '%s\n' "Você está num worktree git isolado: $worktree." \
     "Faça a tarefa abaixo editando só arquivos dentro dele. Não faça commit nem mude de branch." \
-    "Não há shell nem terminal: você só pode ler e editar arquivos.${verificar:+ Depois, o motor roda a verificação (não você): $verificar}" \
+    "O shell é limitado a comandos de leitura ($LISTA_LEITURA); qualquer outro será negado. Edite arquivos com as ferramentas de arquivo.${verificar:+ O motor roda a verificação depois (não você): $verificar}" \
     "Ao terminar, responda no schema pedido (status, resumo, arquivos, duvidas)." "" "Tarefa:" "$tarefa"
 }
 

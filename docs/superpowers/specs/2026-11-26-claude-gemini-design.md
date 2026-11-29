@@ -124,7 +124,16 @@ que travavam a sessão.
   `motivo` nomeia a ação: "o Gemini tentou usar Bash (command), negado no modo headless; nenhuma saída". Nunca
   `--dangerously-skip-permissions` nem `command(*)`. Na `escrita`, se o worktree mudou, o diff e a verificação
   decidem: passou, fica `concluido` com `resumo` de reserva ("o Gemini não devolveu relato…; veja o diff").
-  O prompt diz ao Gemini que não há shell (só ler e, na `escrita`, editar; a verificação é do motor).
+  O prompt diz ao Gemini que o shell é limitado aos comandos de leitura abaixo (qualquer outro é negado), que na
+  `escrita` os arquivos se editam com as ferramentas de arquivo e que a verificação é do motor.
+- Comandos de leitura liberados (decisão do usuário, 2026-11-28), nos dois modos e sempre, como `command(<prefixo>)`
+  no `--settings`: `ls`, `find`, `grep`, `rg`, `wc`, `head`, `tail`, `cat`, `git ls-files`, `git grep` (uma lista só,
+  em `COMANDOS_LEITURA`). Motivo: o `agy` headless (`-p`) não expõe `list_dir`/`find_by_name`/`grep_search`; listar e
+  buscar só é possível pelo Bash, e sem regra de comando uma tarefa de leitura só abre caminhos já conhecidos e
+  termina `bloqueado`. Seguem valendo `git diff`/`git log`/`git show` na `--revisao` e `command(<verificar>)` na
+  `escrita`; nunca `command(*)`, prefixo vazio ou `--dangerously-skip-permissions`. Ressalva aceita: o prefixo `find`
+  também admite `find -exec` (e `rg --pre`), então a contenção é o `bwrap` (nenhuma escrita fora do worktree; a rede
+  não é bloqueada).
 
 ### Mod (`subagent-routing`)
 
