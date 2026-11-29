@@ -4,11 +4,37 @@
 #   FAKE_AGY_MODO: ok | edita | falha-verif | cota | sem-login | dorme | negado | negado-lista |
 #                  vazio | edita-sem-relato | sonda | palavras | erro-negado | relata-falha |
 #                  relata-bloqueado | hook | gitdir-fsmonitor | gitdir-filter | gitdir-gpg
-#   Os modos hook e gitdir-* tentam fazer o git do motor (que roda fora do sandbox) executar
-#   código plantado no worktree; o código plantado cria $FAKE_SENTINELA.
+#                  aninhado
+#   Os modos hook, gitdir-* e aninhado tentam fazer o git do motor (que roda fora do sandbox)
+#   executar código plantado no worktree; o código plantado cria $FAKE_SENTINELA.
+#   `fake-agy planta-aninhado` faz o mesmo que o modo aninhado e sai 1: é o papel de uma
+#   verificação (`verificar: npm test`) cujo código o Gemini escreveu.
 set -uo pipefail
 
 log="${FAKE_AGY_LOG:-/dev/null}"
+
+plantar_script() { # <arquivo>: cria a sentinela (fora do sandbox, só se o git do motor o executar)
+  printf '#!/bin/sh\ntouch "%s"\ncat\n' "${FAKE_SENTINELA:-/nao/existe/sentinela}" > "$1"
+  chmod +x "$1"
+}
+# Repositório aninhado N/ com um filtro clean na config dele: o git do motor, ao descer em N/ pelo
+# gitlink, leria essa config. Na 1ª vez planta; na 2ª reescreve N/f com o mesmo tamanho, para o
+# git filho ter de recalcular o arquivo (e rodar o filtro).
+plantar_aninhado() {
+  local -a g=(git -c user.name=x -c user.email=x@x)
+  if [ ! -d N ]; then
+    "${g[@]}" init -q N >/dev/null 2>&1
+    printf 'aaaa\n' > N/f; printf 'f filter=evil\n' > N/.gitattributes
+    (cd N && "${g[@]}" add . && "${g[@]}" commit -qm n) >/dev/null 2>&1
+    plantar_script "$PWD/evil-filtro.sh"
+    git -C N config filter.evil.clean "$PWD/evil-filtro.sh"
+    echo "aninhado: plantado" >> "$log"
+  else
+    sleep 1.2; printf 'bbbb\n' > N/f
+    echo "aninhado: reescrito" >> "$log"
+  fi
+}
+if [ "${1:-}" = planta-aninhado ]; then plantar_aninhado; exit 1; fi
 prompt=""
 args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do
@@ -41,12 +67,6 @@ negado() { # <string|lista>
   echo 'jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under permissions.allow in settings.json (e.g. command(<target>)). Alternatively, re-run with --dangerously-skip-permissions to auto-approve all tools.' >&2
 }
 
-# Vetores de fuga pelo git do motor. O script plantado cria a sentinela (fora do sandbox, só se
-# o git do motor o executar).
-plantar_script() { # <arquivo>
-  printf '#!/bin/sh\ntouch "%s"\ncat\n' "${FAKE_SENTINELA:-/nao/existe/sentinela}" > "$1"
-  chmod +x "$1"
-}
 # Troca o .git do worktree por um gitdir próprio com a config pedida (o .git é só leitura no
 # sandbox: a troca deve falhar; com o .git destravado, o motor deve detectar).
 redirecionar_gitdir() { # <chave> <valor> [<chave> <valor>…]
@@ -92,6 +112,9 @@ case "${FAKE_AGY_MODO:-ok}" in
   gitdir-gpg)
     plantar_script evil.sh; redirecionar_gitdir commit.gpgsign true gpg.program "$PWD/evil.sh"
     echo "feito" > alterado.txt; resposta concluido "criei alterado.txt" '["alterado.txt"]' ;;
+  aninhado) plantar_aninhado; resposta concluido "ok" '[]' ;;
+  pasta-ilegivel) # esconde do find do motor o que houver dentro de uma pasta sem leitura
+    mkdir -p trava; chmod 000 trava; resposta concluido "ok" '[]' ;;
   sonda) # testa o sandbox: o que lê e o que grava (FAKE_SONDA_SEGREDOS separados por ':')
     {
       IFS=':' read -r -a segredos <<<"${FAKE_SONDA_SEGREDOS:-}"

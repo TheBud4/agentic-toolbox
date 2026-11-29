@@ -295,6 +295,23 @@ Correção da revisão final da branch (2026-11-29, motor):
   `escalar: true` ("o arquivo .git do worktree foi alterado…"), mantendo o worktree para inspeção. Hooks do repo do
   usuário também não rodam no commit "estado de partida". Se o git não conseguir indexar o worktree, `falhou` com o
   erro (o motor nunca sai sem JSON).
+- **Repositório aninhado recusado** (decisão do usuário, depois de uma fuga reproduzida com o `bwrap` real). Código
+  rodando no sandbox (`find -exec`, ou uma verificação cujo código o Gemini escreveu) planta `N/` com índice próprio,
+  `filter.evil.clean` no `N/.git/config` e um `.gitattributes`. O `git add -A` do motor desce em `N/` pelo gitlink, e
+  o git filho lê a config de `N/`: o `-c core.fsmonitor=false` passa ao filho, mas o filtro não. Agora o motor lista
+  os `.git` com profundidade ≥ 2 no worktree (`find -mindepth 2 -name .git -prune`, sem seguir symlinks; tipo,
+  dispositivo:inode e caminho, mais o ctime nos symlinks) logo depois de criá-lo e copiar o estado sujo, antes do
+  `agy`. Depois de cada `agy` e de cada verificação, antes de qualquer git no worktree (medir, commit, reset/clean da
+  troca de modelo, limpeza), compara com essa lista. Um `.git` novo, sumido ou trocado, ou uma pasta que o `find` não
+  lê, dá `falhou`, `escalar: true` ("o worktree ganhou um repositório git aninhado (<caminho>); o motor não roda git
+  nele por segurança…"). O worktree fica, e a limpeza automática não roda. Os aninhados de partida (clones não
+  rastreados copiados do repo) seguem aceitos, com o `.git` deles (pasta ou arquivo) montado só leitura no sandbox.
+  Não há checagem de gitlinks no índice: ele fica no git-dir sob a raiz, só leitura no sandbox, e só o git do motor o
+  muda. O que é garantido: git-dir fixo, sem hooks nem fsmonitor, `.git` só leitura, recusa de aninhado. Ressalvas:
+  o git do motor ainda lê o `.gitattributes` do Gemini com as configs confiáveis, então um `filter=lfs` do
+  `~/.gitconfig` roda o `git-lfs` (binário confiável) no host; uma verificação que cria `node_modules/x/.git`
+  (`npm ci` com dependência git) passa a ser recusada; `GEMINI_TRAVADOS` pula entradas que são symlink ou que ainda
+  não existem quando o motor começa.
 - **`~/.gemini` com executáveis e config só leitura** (decisão do usuário): `--ro-bind` por cima do bind gravável em
   `bin` (o `agy` do updater), `config` (config, MCP e plugins), `antigravity-cli/bin`, `antigravity-cli/builtin`,
   `antigravity-cli/mcp`, `antigravity-cli/updater`, `antigravity-cli/settings.json`, `antigravity-ide`, `antigravity`

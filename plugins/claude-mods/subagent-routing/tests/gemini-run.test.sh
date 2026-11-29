@@ -505,13 +505,16 @@ assert_eq "vetor hook: concluido" "concluido" "$(campo .status)"
 [ ! -e "$SENT-partida" ] && ok || nok "vetor hook: hook do repo não roda no estado de partida"
 git -C "$REPO" config --unset core.hooksPath; rm -r -f "$REPO/.hooks"
 # (b) .git redirecionado para um gitdir com fsmonitor, filtro clean ou gpg.program.
-# Com o bwrap de verdade, o .git é só leitura: a troca falha e o commit sai normal.
+# Com o bwrap de verdade, o .git é só leitura: a troca falha. O gitdir plantado (evil-repo/) é um
+# repositório aninhado novo, então o motor recusa sem rodar git (ver a seção 13).
 for modo in gitdir-fsmonitor gitdir-filter gitdir-gpg; do
   rm -f "$SENT"
   OUT="$(FAKE_AGY_MODO=$modo TAREFA="Vetor $modo" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'test -f alterado.txt')"
   LOG="$(cat "$FAKE_AGY_LOG")"; WT="$(campo .worktree)"
   assert_contains "$modo: .git travado no sandbox" "gitdir: travado" "$LOG"
-  assert_eq "$modo: concluido" "concluido" "$(campo .status)"
+  assert_eq "$modo: falhou (repositório aninhado)" "falhou" "$(campo .status)"
+  assert_contains "$modo: motivo cita o repositório aninhado" "evil-repo/.git" "$(campo .motivo)"
+  assert_eq "$modo: sem commit" "null" "$(campo .commit)"
   [ ! -e "$SENT" ] && ok || nok "$modo: código plantado nunca roda"
   assert_contains "$modo: .git do worktree intacto" "gitdir: $REPO/.git/worktrees/" "$(cat "$WT/.git")"
 done
@@ -544,6 +547,65 @@ OUT="$(GEMINI_RUN_BWRAP="$ESPIAO" FAKE_AGY_MODO=edita TAREFA="Trava git" roda --
 ARGV="$(cat "$BWRAP_ESPIAO_LOG")"; WT="$(campo .worktree)"
 assert_contains "sandbox escrita: .git do worktree só leitura" "--ro-bind $WT/.git $WT/.git " "$ARGV"
 antes "--bind $WT $WT " "--ro-bind $WT/.git $WT/.git " "$ARGV" && ok || nok "sandbox escrita: .git travado depois do worktree"
+
+# 13. Repositório git aninhado plantado no worktree (por find -exec, ou por uma verificação cujo
+# código o Gemini escreveu): o git add -A do motor desceria nele pelo gitlink, e o git filho leria
+# a config dele (filter.<x>.clean). O motor recusa sem rodar git: falhou, escala, worktree fica.
+SENT="$TMP/sentinela-aninhado"; export FAKE_SENTINELA="$SENT"
+# (a) Pelo agy (a sonda do revisor): planta na 1ª tentativa e reescreve N/f na 2ª.
+rm -f "$SENT"
+OUT="$(FAKE_AGY_MODO=aninhado TAREFA="Aninhado agy" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar false)"
+WT="$(campo .worktree)"
+[ ! -e "$SENT" ] && ok || nok "aninhado (agy): o filtro plantado nunca roda"
+assert_eq "aninhado (agy): falhou" "falhou" "$(campo .status)"
+assert_eq "aninhado (agy): escala" "true" "$(campo .escalar)"
+assert_contains "aninhado (agy): motivo" "repositório git aninhado (N/.git)" "$(campo .motivo)"
+assert_eq "aninhado (agy): para na 1ª tentativa" "1" "$(campo '.tentativas | length')"
+assert_eq "aninhado (agy): sem commit" "null" "$(campo .commit)"
+[ -n "$WT" ] && [ -d "$WT/N" ] && ok || nok "aninhado (agy): worktree fica para inspeção"
+# (b) Pela verificação, numa cadeia que termina falhou: sem a recusa, o git add -A do
+# limpar_se_vazio é o que desce no repositório plantado. A verificação acha o agy falso em
+# ~/.local/bin (montado só leitura).
+cp "$DIR/tests/fake-agy" "$HOME/.local/bin/fake-agy"
+rm -f "$SENT"
+OUT="$(FAKE_AGY_MODO=ok TAREFA="Aninhado verif" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'fake-agy planta-aninhado')"
+LOG="$(cat "$FAKE_AGY_LOG")"; WT="$(campo .worktree)"
+assert_contains "aninhado (verificação): a verificação plantou" "aninhado: plantado" "$LOG"
+[ ! -e "$SENT" ] && ok || nok "aninhado (verificação): o filtro plantado nunca roda"
+assert_eq "aninhado (verificação): falhou" "falhou" "$(campo .status)"
+assert_eq "aninhado (verificação): escala" "true" "$(campo .escalar)"
+assert_contains "aninhado (verificação): motivo" "repositório git aninhado (N/.git)" "$(campo .motivo)"
+assert_not_contains "aninhado (verificação): limpar_se_vazio não roda" "removido" "$(campo .motivo)"
+[ -n "$WT" ] && [ -d "$WT/N" ] && ok || nok "aninhado (verificação): worktree fica para inspeção"
+# (c) Verificação que planta e passa: nada é commitado.
+rm -f "$SENT"
+OUT="$(FAKE_AGY_MODO=edita TAREFA="Aninhado verif passa" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar 'fake-agy planta-aninhado; true')"
+[ ! -e "$SENT" ] && ok || nok "aninhado (verificação passa): o filtro plantado nunca roda"
+assert_eq "aninhado (verificação passa): falhou" "falhou" "$(campo .status)"
+assert_eq "aninhado (verificação passa): sem commit" "null" "$(campo .commit)"
+assert_eq "aninhado (verificação passa): escala" "true" "$(campo .escalar)"
+rm -f "$HOME/.local/bin/fake-agy"
+# Pasta que o find do motor não lê: recusa (falha fechada), sem rodar git.
+OUT="$(FAKE_AGY_MODO=pasta-ilegivel TAREFA="Pasta ilegivel" roda --modelo gemini-4-hydrogen-high --modo escrita --verificar true)"
+WT="$(campo .worktree)"
+assert_eq "pasta ilegível: falhou" "falhou" "$(campo .status)"
+assert_contains "pasta ilegível: motivo" "não foi possível procurar repositórios git aninhados" "$(campo .motivo)"
+assert_eq "pasta ilegível: escala" "true" "$(campo .escalar)"
+[ -n "$WT" ] && chmod u+rwx "$WT/trava"
+# (d) Repositório aninhado que já existia (um clone não rastreado no repo do usuário, copiado para
+# o worktree antes do agy): segue funcionando, com o .git dele só leitura no sandbox.
+git -C "$REPO" init -q sub-existente
+echo x > "$REPO/sub-existente/x.txt"
+git -C "$REPO/sub-existente" add x.txt
+git -C "$REPO/sub-existente" -c user.name=T -c user.email=t@example.com commit -qm x
+OUT="$(GEMINI_RUN_BWRAP="$ESPIAO" FAKE_AGY_MODO=edita TAREFA="Submodulo existente" roda --modelo gemini-4-hydrogen-high --modo escrita \
+  --verificar '! touch sub-existente/.git/plantado 2>/dev/null && test -f alterado.txt')"
+ARGV="$(cat "$BWRAP_ESPIAO_LOG")"; WT="$(campo .worktree)"
+assert_eq "aninhado pré-existente: concluido" "concluido" "$(campo .status)"
+[ "$(campo .commit)" != null ] && ok || nok "aninhado pré-existente: commit feito"
+assert_contains "aninhado pré-existente: .git dele só leitura no sandbox" "--ro-bind $WT/sub-existente/.git $WT/sub-existente/.git " "$ARGV"
+[ ! -e "$WT/sub-existente/.git/plantado" ] && ok || nok "aninhado pré-existente: nada gravado no .git dele"
+rm -r -f "$REPO/sub-existente"
 
 echo "Resultado: $pass/$((pass + fail)) testes passaram ($fail falhas)"
 (( fail == 0 ))

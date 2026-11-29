@@ -94,8 +94,14 @@ Do `$HOME` voltam só:
 - as ferramentas `~/.local/bin`, `~/.nvm`, `~/.cargo/bin` e `~/.local/share/uv` (menos `credentials/`), somente
   leitura.
 
-Na escrita, só o worktree é gravável, e o `.git` dele não. Os comandos git do motor rodam fora do sandbox, mas presos
-ao git-dir lido antes do `agy` e sem hooks, fsmonitor nem assinatura: nada que o Gemini plante no worktree roda fora. Comandos de shell liberados: `ls`, `find`, `grep`, `rg`, `wc`, `head`, `tail`,
+Na escrita, só o worktree é gravável, e o `.git` dele não. Os comandos git do motor rodam fora do sandbox, com estas
+travas: presos ao git-dir lido antes do `agy`; sem hooks, fsmonitor nem assinatura; o `.git` do worktree só leitura no
+sandbox (se mudar mesmo assim, o motor para); e recusa de repositório aninhado. Depois de cada execução do `agy` e de
+cada verificação, se o worktree ganhou um `.git` abaixo da raiz (pasta, arquivo ou symlink), o motor não roda git
+nenhum nele e devolve `falhou` com `escalar: true`, mantendo o worktree para inspeção. Sem isso, o `git add -A` desceria
+no repositório pelo gitlink, e o git filho leria a config dele (um `filter.<x>.clean`, por exemplo), escrita pelo
+Gemini. Repositórios aninhados que já existiam (um clone não rastreado copiado do repo) seguem aceitos, com o `.git`
+deles só leitura no sandbox. Comandos de shell liberados: `ls`, `find`, `grep`, `rg`, `wc`, `head`, `tail`,
 `cat`, `git ls-files`, `git grep`; com `#revisao`, também `git diff`, `git log` e `git show`; e, na escrita, o
 comando de `verificar:`.
 
@@ -112,6 +118,12 @@ Limites conhecidos:
 - o bus de sistema do D-Bus (`/run/dbus/system_bus_socket`) continua alcançável: o resto do `/run` fica visível
   porque o `/etc/resolv.conf` aponta para lá;
 - `find -exec` e `rg --pre` funcionam dentro do sandbox;
+- o git do motor ainda lê o `.gitattributes` do worktree, que o Gemini escreve, e as configs confiáveis (a do repo e
+  o `~/.gitconfig`). Um `filter=lfs` com o filtro definido no `~/.gitconfig` faz o `git-lfs` (binário confiável)
+  rodar no host sobre arquivos do Gemini;
+- uma verificação que cria um `.git` aninhado é recusada, mesmo que legítima: um `npm ci` com dependência git
+  (`node_modules/x/.git`), por exemplo;
+- as travas do `~/.gemini` pulam o que for symlink ou ainda não existir quando o motor começa: isso fica gravável;
 - os dados do `agy` em `~/.gemini` são graváveis e legíveis, inclusive o token OAuth dele;
 - fora do `$HOME` continuam legíveis `/etc`, `/usr`, `/run/media/$USER`, `/mnt`, `/srv` e as homes de outros
   usuários que você puder ler;
